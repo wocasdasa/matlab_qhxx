@@ -23,17 +23,35 @@ def plot_episode(env, traj: List[Dict], path: str, title: str = "") -> None:
     nx, ny = env.nx, env.ny
 
     # 固定离散配色，避免连续色图把“未覆盖”和“重复覆盖”混在一起。
-    # 0=区域外，1=待覆盖，2=覆盖一次，3=覆盖两次及以上，4=禁飞区。
+    # 0=区域外，1=待覆盖，2=覆盖一次，3=重复覆盖，4=当前有效，5=当前 GSD 无效，6=禁飞区。
     img = np.zeros((ny, nx), dtype=int)
     img[env.required.T] = 1
     img[((env.covered == 1) & env.required).T] = 2
     img[((env.covered >= 2) & env.required).T] = 3
-    img[env.nfz.T] = 4
-    cmap = ListedColormap(["#f2f2f2", "#fdae61", "#74add1", "#313695", "#252525"])
+    img[env.nfz.T] = 6
+    if env.steps > 0:
+        current_point = env.traj[-1]
+        current_quad = env._footprint(
+            current_point["x"], current_point["y"], current_point["heading"],
+            current_point["pitch"], current_point["yaw"],
+        )
+        sx, sy, raw, valid = env.observation_masks(
+            current_quad, current_point["x"], current_point["y"]
+        )
+        if raw.size:
+            current = img[sy, sx]
+            allowed = env.in_region[sx, sy] & ~env.nfz[sx, sy]
+            current[(valid & allowed).T] = 4
+            current[((raw & ~valid) & allowed).T] = 5
+            img[sy, sx] = current
+    cmap = ListedColormap([
+        "#f2f2f2", "#fdae61", "#74add1", "#313695",
+        "#2ca02c", "#999999", "#252525",
+    ])
 
     fig, ax = plt.subplots(figsize=(11, 8))
     ax.imshow(img, origin="lower", extent=(0, nx * d, 0, ny * d),
-              cmap=cmap, vmin=-0.5, vmax=4.5, interpolation="nearest")
+              cmap=cmap, vmin=-0.5, vmax=6.5, interpolation="nearest")
 
     # 区域边界与允许飞行边界分开画，便于看出失败是否由出界造成。
     polygon = np.vstack([env.poly, env.poly[0]])
@@ -80,8 +98,8 @@ def plot_episode(env, traj: List[Dict], path: str, title: str = "") -> None:
         last = imaging_points[-1]
         last_quad = env._footprint(last["x"], last["y"], last["heading"],
                                    last["pitch"], last["yaw"])
-        ax.add_patch(plt.Polygon(last_quad, closed=True, facecolor="#c51b8a",
-                                 edgecolor="#c51b8a", lw=1.8, alpha=0.18, zorder=4))
+        ax.add_patch(plt.Polygon(last_quad, closed=True, facecolor="none",
+                                 edgecolor="#c51b8a", lw=1.8, zorder=4))
 
     ax.set_aspect("equal")
     ax.set_xlim(x0, x1)
@@ -110,6 +128,8 @@ def plot_episode(env, traj: List[Dict], path: str, title: str = "") -> None:
         Patch(facecolor="#fdae61", label="Required but NOT covered"),
         Patch(facecolor="#74add1", label="Covered exactly once"),
         Patch(facecolor="#313695", label="Covered 2+ times"),
+        Patch(facecolor="#2ca02c", label="Current GSD-valid observation"),
+        Patch(facecolor="#999999", label="Current footprint / GSD-invalid"),
         Patch(facecolor="#252525", label="No-fly zone"),
         Line2D([0], [0], color="black", lw=2, ls=(0, (5, 3)), label="Target-region boundary"),
         Line2D([0], [0], color="gray", lw=1.2, ls=(0, (2, 3)), label="Allowed-flight boundary"),
@@ -119,8 +139,7 @@ def plot_episode(env, traj: List[Dict], path: str, title: str = "") -> None:
         Line2D([0], [0], marker="x", color="#c51b8a", lw=0,
                markersize=6, label="Photo center on the ground"),
         Patch(facecolor="none", edgecolor="dimgray", label="Photo footprint (60 sampled)"),
-        Patch(facecolor="#c51b8a", edgecolor="#c51b8a", alpha=0.18,
-              label="Last photo footprint"),
+        Patch(facecolor="none", edgecolor="#c51b8a", label="Last photo footprint"),
         Line2D([0], [0], marker="o", color="none", markerfacecolor="lime",
                markeredgecolor="black", markersize=8, label="Start"),
         Line2D([0], [0], marker="s", color="none", markerfacecolor="red",

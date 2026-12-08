@@ -1,0 +1,116 @@
+[rl] ep0 concave 72x72 success=False cov=0.673 t=8879s steps=5725 reason=timeout repeat=25.22
+[rl] ep1 convex 72x72 success=False cov=0.678 t=8880s steps=5707 reason=timeout repeat=46.48
+[rl] ep2 convex 72x72 success=False cov=0.838 t=8879s steps=5663 reason=timeout repeat=48.67
+[rl] ep3 concave 72x72 success=False cov=0.859 t=8880s steps=5691 reason=timeout repeat=11.80
+[rl] ep4 convex 72x72 success=False cov=0.770 t=8879s steps=5708 reason=timeout repeat=56.01
+[rl] ep5 concave 72x72 success=False cov=0.866 t=4417s steps=2764 reason=out_of_bounds repeat=6.46
+[rl] ep6 convex 72x72 success=False cov=0.786 t=8880s steps=5715 reason=timeout repeat=62.30
+[rl] ep7 concave 72x72 success=False cov=0.853 t=8879s steps=5720 reason=timeout repeat=68.24
+[rl] ep8 concave 72x72 success=False cov=0.633 t=8880s steps=5718 reason=timeout repeat=22.22
+[rl] ep9 convex 72x72 success=False cov=0.779 t=8880s steps=5528 reason=timeout repeat=11.84
+[rl] ep10 concave 72x72 success=False cov=0.662 t=8879s steps=5710 reason=timeout repeat=53.69
+[rl] ep11 concave 72x72 success=False cov=0.602 t=8880s steps=5724 reason=timeout repeat=32.28
+[rl] ep12 concave 72x72 success=False cov=0.864 t=8880s steps=5670 reason=timeout repeat=47.49
+[rl] ep13 concave 72x72 success=False cov=0.584 t=8880s steps=5719 reason=timeout repeat=10.71
+[rl] ep14 concave 72x72 success=False cov=0.694 t=8880s steps=5709 reason=timeout repeat=12.14
+[rl] ep15 concave 72x72 success=False cov=0.990 t=8880s steps=5722 reason=timeout repeat=44.87
+[rl] ep16 concave 72x72 success=False cov=0.820 t=5309s steps=3398 reason=out_of_bounds repeat=15.16
+[rl] ep17 convex 72x72 success=False cov=0.652 t=8880s steps=5707 reason=timeout repeat=40.37
+[rl] ep18 concave 72x72 success=False cov=0.813 t=5459s steps=3488 reason=out_of_bounds repeat=20.38
+[rl] ep19 convex 72x72 success=False cov=0.684 t=8880s steps=5707 reason=timeout repeat=51.26
+[rl] ep20 concave 72x72 success=False cov=0.767 t=8880s steps=5732 reason=timeout repeat=74.50
+[rl] ep21 concave 72x72 success=False cov=0.370 t=4303s steps=2767 reason=out_of_bounds repeat=1.96
+[rl] ep22 concave 72x72 success=False cov=0.839 t=8879s steps=5707 reason=timeout repeat=35.88
+[rl] ep23 convex 72x72 success=False cov=0.681 t=8879s steps=5708 reason=timeout repeat=65.55
+[rl] ep24 concave 72x72 success=False cov=0.889 t=8879s steps=5671 reason=timeout repeat=23.43
+[rl] ep25 concave 72x72 success=False cov=0.649 t=1994s steps=1199 reason=out_of_bounds repeat=2.11
+[rl] ep26 concave 72x72 success=False cov=0.814 t=8879s steps=5708 reason=timeout repeat=19.93
+[rl] ep27 concave 72x72 success=False cov=0.990 t=8880s steps=5671 reason=timeout repeat=58.11
+[rl] ep28 convex 72x72 success=False cov=0.278 t=215s steps=126 reason=out_of_bounds repeat=1.46
+[rl] ep29 concave 72x72 success=False cov=0.939 t=8880s steps=5595 reason=timeout repeat=17.65
+[sweep_nadir] ep0 concave 72x72 success=True cov=1.000 t=2999s steps=575 reason=success repeat=2.12
+[sweep_nadir] ep1 convex 72x72 success=True cov=1.000 t=3009s steps=577 reason=success repeat=2.08
+[sweep_nadir] ep2 convex 72x72 success=True cov=1.000 t=3113s steps=597 reason=success repeat=2.20
+[sweep_nadir] ep3 concave 72x72 success=True cov=1.000 t=3045s steps=584 reason=success repeat=2.28
+[sweep_nadir] ep4 convex 72x72 success=True cov=1.000 t=3066s steps=588 reason=success repeat=2.27
+[sweep_nadir] ep5 concave 72x72 success=True cov=1.000 t=3118s steps=598 reason=success repeat=2.35
+[sweep_nadir] ep6 convex 72x72 success=True cov=1.000 t=3082s steps=591 reason=success repeat=2.32
+[sweep_nadir] ep7 concave 72x72 success=True cov=1.000 t=3025s steps=580 reason=success repeat=2.09
+[sweep_nadir] ep8 concave 72x72 success=True cov=1.000 t=3071s steps=589 reason=success repeat=2.28
+[sweep_nadir] ep9 convex 72x72 success=True cov=1.000 t=3051s steps=585 reason=success repeat=2.10
+[sweep_nadir] ep10 concave 72x72 success=True cov=1.000 t=3082s steps=591 reason=success repeat=2.16
+[sweep_nadir] ep11 concave 72x72 success=True cov=1.000 t=3092s steps=593 reason=success repeat=2.15
+[sweep_nadir] ep12 concave 72x72 success=True cov=1.000 t=3009s steps=577 reason=success repeat=2.09
+[sweep_nadir] ep13 concave 72x72 success=True cov=1.000 t=2989s steps=573 reason=success repeat=2.09
+[sweep_nadir] ep14 concave 72x72 success=True cov=1.000 t=3009s steps=577 reason=success repeat=2.11
+[sweep_nadir] ep15 concave 72x72 success=True cov=1.000 t=3004s steps=576 reason=success repeat=2.09
+[sweep_nadir] ep16 concave 72x72 success=True cov=1.000 t=2993s steps=574 reason=success repeat=2.01
+[sweep_nadir] ep17 convex 72x72 success=True cov=1.000 t=3108s steps=596 reason=success repeat=2.15
+[sweep_nadir] ep18 concave 72x72 success=True cov=1.000 t=3108s steps=596 reason=success repeat=2.14
+[sweep_nadir] ep19 convex 72x72 success=True cov=1.000 t=3009s steps=577 reason=success repeat=2.06
+[sweep_nadir] ep20 concave 72x72 success=True cov=1.000 t=2821s steps=541 reason=success repeat=2.17
+[sweep_nadir] ep21 concave 72x72 success=True cov=1.000 t=3046s steps=584 reason=success repeat=2.09
+[sweep_nadir] ep22 concave 72x72 success=True cov=1.000 t=3046s steps=584 reason=success repeat=2.28
+[sweep_nadir] ep23 convex 72x72 success=True cov=1.000 t=3045s steps=584 reason=success repeat=2.09
+[sweep_nadir] ep24 concave 72x72 success=True cov=1.000 t=3108s steps=596 reason=success repeat=2.25
+[sweep_nadir] ep25 concave 72x72 success=True cov=1.000 t=3015s steps=578 reason=success repeat=2.09
+[sweep_nadir] ep26 concave 72x72 success=True cov=1.000 t=3212s steps=616 reason=success repeat=2.23
+[sweep_nadir] ep27 concave 72x72 success=True cov=1.000 t=2915s steps=559 reason=success repeat=2.38
+[sweep_nadir] ep28 convex 72x72 success=True cov=1.000 t=2910s steps=558 reason=success repeat=2.10
+[sweep_nadir] ep29 concave 72x72 success=True cov=1.000 t=2972s steps=570 reason=success repeat=2.38
+[sweep_gimbal] ep0 concave 72x72 success=True cov=1.000 t=535s steps=346 reason=success repeat=3.65
+[sweep_gimbal] ep1 convex 72x72 success=True cov=1.000 t=527s steps=341 reason=success repeat=3.79
+[sweep_gimbal] ep2 convex 72x72 success=True cov=1.000 t=546s steps=352 reason=success repeat=4.11
+[sweep_gimbal] ep3 concave 72x72 success=True cov=1.000 t=455s steps=294 reason=success repeat=4.13
+[sweep_gimbal] ep4 convex 72x72 success=True cov=1.000 t=544s steps=352 reason=success repeat=4.09
+[sweep_gimbal] ep5 concave 72x72 success=True cov=1.000 t=552s steps=357 reason=success repeat=4.97
+[sweep_gimbal] ep6 convex 72x72 success=True cov=1.000 t=582s steps=376 reason=success repeat=5.02
+[sweep_gimbal] ep7 concave 72x72 success=True cov=1.000 t=535s steps=346 reason=success repeat=3.72
+[sweep_gimbal] ep8 concave 72x72 success=True cov=1.000 t=470s steps=304 reason=success repeat=3.97
+[sweep_gimbal] ep9 convex 72x72 success=True cov=1.000 t=545s steps=352 reason=success repeat=3.46
+[sweep_gimbal] ep10 concave 72x72 success=True cov=1.000 t=544s steps=352 reason=success repeat=4.14
+[sweep_gimbal] ep11 concave 72x72 success=True cov=1.000 t=475s steps=307 reason=success repeat=3.90
+[sweep_gimbal] ep12 concave 72x72 success=True cov=1.000 t=537s steps=347 reason=success repeat=3.93
+[sweep_gimbal] ep13 concave 72x72 success=True cov=1.000 t=537s steps=347 reason=success repeat=3.51
+[sweep_gimbal] ep14 concave 72x72 success=True cov=1.000 t=517s steps=334 reason=success repeat=3.79
+[sweep_gimbal] ep15 concave 72x72 success=True cov=1.000 t=545s steps=352 reason=success repeat=3.52
+[sweep_gimbal] ep16 concave 72x72 success=True cov=1.000 t=382s steps=247 reason=success repeat=3.34
+[sweep_gimbal] ep17 convex 72x72 success=True cov=1.000 t=475s steps=307 reason=success repeat=3.99
+[sweep_gimbal] ep18 concave 72x72 success=True cov=1.000 t=544s steps=352 reason=success repeat=3.94
+[sweep_gimbal] ep19 convex 72x72 success=True cov=1.000 t=526s steps=340 reason=success repeat=3.50
+[sweep_gimbal] ep20 concave 72x72 success=True cov=1.000 t=452s steps=292 reason=success repeat=3.98
+[sweep_gimbal] ep21 concave 72x72 success=True cov=1.000 t=489s steps=316 reason=success repeat=2.89
+[sweep_gimbal] ep22 concave 72x72 success=True cov=1.000 t=609s steps=394 reason=success repeat=5.18
+[sweep_gimbal] ep23 convex 72x72 success=True cov=1.000 t=534s steps=345 reason=success repeat=3.69
+[sweep_gimbal] ep24 concave 72x72 success=True cov=1.000 t=582s steps=376 reason=success repeat=4.73
+[sweep_gimbal] ep25 concave 72x72 success=True cov=1.000 t=478s steps=309 reason=success repeat=3.37
+[sweep_gimbal] ep26 concave 72x72 success=True cov=1.000 t=456s steps=295 reason=success repeat=4.08
+[sweep_gimbal] ep27 concave 72x72 success=True cov=1.000 t=478s steps=309 reason=success repeat=5.03
+[sweep_gimbal] ep28 convex 72x72 success=True cov=1.000 t=377s steps=244 reason=success repeat=3.44
+[sweep_gimbal] ep29 concave 72x72 success=True cov=1.000 t=480s steps=310 reason=success repeat=4.68
+{
+  "rl": {
+    "success_rate": 0.0,
+    "mean_time_success": null,
+    "median_time_all": 8879.479,
+    "median_coverage_all": 0.7745525,
+    "mean_repeat": 32.939163799999996,
+    "mean_turn": 317.0206766666667
+  },
+  "sweep_nadir": {
+    "success_rate": 1.0,
+    "mean_time_success": 3035.6645000000008,
+    "median_time_all": 3045.183,
+    "median_coverage_all": 1.0,
+    "mean_repeat": 2.1738611666666663,
+    "mean_turn": 92.87286999999999
+  },
+  "sweep_gimbal": {
+    "success_rate": 1.0,
+    "mean_time_success": 510.2735666666666,
+    "median_time_all": 530.553,
+    "median_coverage_all": 1.0,
+    "mean_repeat": 3.9854456,
+    "mean_turn": 16.130983333333333
+  }
+}

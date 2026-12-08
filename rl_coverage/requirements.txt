@@ -4,3 +4,6 @@ torch>=2.0
 stable-baselines3>=2.3.0
 sb3-contrib>=2.3.0
 matplotlib>=3.7
+Pillow>=10
+pytest>=8
+pytest-cov>=5

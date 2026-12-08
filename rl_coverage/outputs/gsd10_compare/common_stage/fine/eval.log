@@ -1,0 +1,116 @@
+[rl] ep0 rect 24x24 success=False cov=0.885 t=1402s steps=904 reason=timeout repeat=39.19
+[rl] ep1 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=41.45
+[rl] ep2 rect 24x24 success=False cov=0.891 t=1401s steps=904 reason=timeout repeat=39.57
+[rl] ep3 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep4 rect 24x24 success=False cov=0.891 t=1401s steps=904 reason=timeout repeat=39.57
+[rl] ep5 rect 24x24 success=False cov=0.885 t=1402s steps=904 reason=timeout repeat=39.19
+[rl] ep6 rect 24x24 success=False cov=0.891 t=1401s steps=904 reason=timeout repeat=39.57
+[rl] ep7 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep8 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep9 rect 24x24 success=False cov=0.891 t=1401s steps=904 reason=timeout repeat=39.57
+[rl] ep10 rect 24x24 success=False cov=0.885 t=1402s steps=904 reason=timeout repeat=39.19
+[rl] ep11 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep12 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep13 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep14 rect 24x24 success=False cov=0.885 t=1402s steps=904 reason=timeout repeat=39.19
+[rl] ep15 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep16 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep17 rect 24x24 success=False cov=0.891 t=1401s steps=904 reason=timeout repeat=39.57
+[rl] ep18 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep19 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=41.45
+[rl] ep20 rect 24x24 success=False cov=0.885 t=1402s steps=904 reason=timeout repeat=39.19
+[rl] ep21 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep22 rect 24x24 success=False cov=0.885 t=1402s steps=904 reason=timeout repeat=39.19
+[rl] ep23 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=41.45
+[rl] ep24 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep25 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep26 rect 24x24 success=False cov=0.885 t=1402s steps=904 reason=timeout repeat=39.19
+[rl] ep27 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[rl] ep28 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=41.45
+[rl] ep29 rect 24x24 success=False cov=0.898 t=1401s steps=904 reason=timeout repeat=43.79
+[sweep_nadir] ep0 rect 24x24 success=False cov=0.997 t=1402s steps=268 reason=timeout repeat=7.29
+[sweep_nadir] ep1 rect 24x24 success=False cov=0.997 t=1402s steps=268 reason=timeout repeat=7.39
+[sweep_nadir] ep2 rect 24x24 success=False cov=0.997 t=1403s steps=268 reason=timeout repeat=7.30
+[sweep_nadir] ep3 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep4 rect 24x24 success=False cov=0.997 t=1403s steps=268 reason=timeout repeat=7.30
+[sweep_nadir] ep5 rect 24x24 success=False cov=0.997 t=1402s steps=268 reason=timeout repeat=7.29
+[sweep_nadir] ep6 rect 24x24 success=False cov=0.997 t=1403s steps=268 reason=timeout repeat=7.30
+[sweep_nadir] ep7 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep8 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep9 rect 24x24 success=False cov=0.997 t=1403s steps=268 reason=timeout repeat=7.30
+[sweep_nadir] ep10 rect 24x24 success=False cov=0.997 t=1402s steps=268 reason=timeout repeat=7.29
+[sweep_nadir] ep11 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep12 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep13 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep14 rect 24x24 success=False cov=0.997 t=1402s steps=268 reason=timeout repeat=7.29
+[sweep_nadir] ep15 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep16 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep17 rect 24x24 success=False cov=0.997 t=1403s steps=268 reason=timeout repeat=7.30
+[sweep_nadir] ep18 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep19 rect 24x24 success=False cov=0.997 t=1402s steps=268 reason=timeout repeat=7.39
+[sweep_nadir] ep20 rect 24x24 success=False cov=0.997 t=1402s steps=268 reason=timeout repeat=7.29
+[sweep_nadir] ep21 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep22 rect 24x24 success=False cov=0.997 t=1402s steps=268 reason=timeout repeat=7.29
+[sweep_nadir] ep23 rect 24x24 success=False cov=0.997 t=1402s steps=268 reason=timeout repeat=7.39
+[sweep_nadir] ep24 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep25 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep26 rect 24x24 success=False cov=0.997 t=1402s steps=268 reason=timeout repeat=7.29
+[sweep_nadir] ep27 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_nadir] ep28 rect 24x24 success=False cov=0.997 t=1402s steps=268 reason=timeout repeat=7.39
+[sweep_nadir] ep29 rect 24x24 success=False cov=0.991 t=1402s steps=268 reason=timeout repeat=7.21
+[sweep_gimbal] ep0 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=4.22
+[sweep_gimbal] ep1 rect 24x24 success=True cov=1.000 t=88s steps=57 reason=success repeat=2.95
+[sweep_gimbal] ep2 rect 24x24 success=True cov=1.000 t=88s steps=57 reason=success repeat=2.77
+[sweep_gimbal] ep3 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep4 rect 24x24 success=True cov=1.000 t=88s steps=57 reason=success repeat=2.77
+[sweep_gimbal] ep5 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=4.22
+[sweep_gimbal] ep6 rect 24x24 success=True cov=1.000 t=88s steps=57 reason=success repeat=2.77
+[sweep_gimbal] ep7 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep8 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep9 rect 24x24 success=True cov=1.000 t=88s steps=57 reason=success repeat=2.77
+[sweep_gimbal] ep10 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=4.22
+[sweep_gimbal] ep11 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep12 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep13 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep14 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=4.22
+[sweep_gimbal] ep15 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep16 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep17 rect 24x24 success=True cov=1.000 t=88s steps=57 reason=success repeat=2.77
+[sweep_gimbal] ep18 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep19 rect 24x24 success=True cov=1.000 t=88s steps=57 reason=success repeat=2.95
+[sweep_gimbal] ep20 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=4.22
+[sweep_gimbal] ep21 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep22 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=4.22
+[sweep_gimbal] ep23 rect 24x24 success=True cov=1.000 t=88s steps=57 reason=success repeat=2.95
+[sweep_gimbal] ep24 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep25 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep26 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=4.22
+[sweep_gimbal] ep27 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+[sweep_gimbal] ep28 rect 24x24 success=True cov=1.000 t=88s steps=57 reason=success repeat=2.95
+[sweep_gimbal] ep29 rect 24x24 success=True cov=1.000 t=125s steps=81 reason=success repeat=3.59
+{
+  "rl": {
+    "success_rate": 0.0,
+    "mean_time_success": null,
+    "median_time_all": 1401.432,
+    "median_coverage_all": 0.897569,
+    "mean_repeat": 41.70416676666666,
+    "mean_turn": 179.87349999999998
+  },
+  "sweep_nadir": {
+    "success_rate": 0.0,
+    "mean_time_success": null,
+    "median_time_all": 1402.432,
+    "median_coverage_all": 0.996528,
+    "mean_repeat": 7.264988233333332,
+    "mean_turn": 77.16531666666667
+  },
+  "sweep_gimbal": {
+    "success_rate": 1.0,
+    "mean_time_success": 114.19516666666665,
+    "median_time_all": 125.321,
+    "median_coverage_all": 1.0,
+    "mean_repeat": 3.514120500000001,
+    "mean_turn": 6.375000000000001
+  }
+}

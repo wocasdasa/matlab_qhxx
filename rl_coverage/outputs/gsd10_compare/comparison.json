@@ -1,0 +1,320 @@
+{
+  "comparison": {
+    "common_stage": {
+      "rl": {
+        "coarse": {
+          "episodes": 30,
+          "success_rate": 0.0,
+          "success_wilson_95": [
+            0.0,
+            0.11351339317396876
+          ],
+          "termination_counts": {
+            "out_of_bounds": 30
+          },
+          "mean_time_success": null,
+          "median_time_all": 204.243,
+          "median_coverage_all": 0.364583,
+          "mean_repeat_rate": 3.8507521666666658,
+          "mean_outside_valid_rate": 0.0,
+          "mean_gsd_reject_rate": 0.1629730666666667,
+          "outside_region_count": 0,
+          "nfz_valid_count": 0
+        },
+        "fine": {
+          "episodes": 30,
+          "success_rate": 0.0,
+          "success_wilson_95": [
+            0.0,
+            0.11351339317396876
+          ],
+          "termination_counts": {
+            "timeout": 30
+          },
+          "mean_time_success": null,
+          "median_time_all": 1401.432,
+          "median_coverage_all": 0.897569,
+          "mean_repeat_rate": 41.70416676666666,
+          "mean_outside_valid_rate": 0.0,
+          "mean_gsd_reject_rate": 0.003879033333333332,
+          "outside_region_count": 0,
+          "nfz_valid_count": 0
+        },
+        "fine_minus_coarse_coverage": {
+          "mean": 0.32592593333333336,
+          "bootstrap_95": [
+            0.24403919999999996,
+            0.4078185191666666
+          ]
+        }
+      },
+      "sweep_nadir": {
+        "coarse": {
+          "episodes": 30,
+          "success_rate": 0.0,
+          "success_wilson_95": [
+            0.0,
+            0.11351339317396876
+          ],
+          "termination_counts": {
+            "timeout": 30
+          },
+          "mean_time_success": null,
+          "median_time_all": 1402.432,
+          "median_coverage_all": 0.996528,
+          "mean_repeat_rate": 7.264988233333332,
+          "mean_outside_valid_rate": 0.0,
+          "mean_gsd_reject_rate": 0.0,
+          "outside_region_count": 0,
+          "nfz_valid_count": 0
+        },
+        "fine": {
+          "episodes": 30,
+          "success_rate": 0.0,
+          "success_wilson_95": [
+            0.0,
+            0.11351339317396876
+          ],
+          "termination_counts": {
+            "timeout": 30
+          },
+          "mean_time_success": null,
+          "median_time_all": 1402.432,
+          "median_coverage_all": 0.996528,
+          "mean_repeat_rate": 7.264988233333332,
+          "mean_outside_valid_rate": 0.0,
+          "mean_gsd_reject_rate": 0.0,
+          "outside_region_count": 0,
+          "nfz_valid_count": 0
+        },
+        "fine_minus_coarse_coverage": {
+          "mean": 0.0,
+          "bootstrap_95": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "sweep_gimbal": {
+        "coarse": {
+          "episodes": 30,
+          "success_rate": 1.0,
+          "success_wilson_95": [
+            0.8864866068260312,
+            0.9999999999999999
+          ],
+          "termination_counts": {
+            "success": 30
+          },
+          "mean_time_success": 114.19516666666665,
+          "median_time_all": 125.321,
+          "median_coverage_all": 1.0,
+          "mean_repeat_rate": 3.514120500000001,
+          "mean_outside_valid_rate": 0.0,
+          "mean_gsd_reject_rate": 0.21747433333333338,
+          "outside_region_count": 0,
+          "nfz_valid_count": 0
+        },
+        "fine": {
+          "episodes": 30,
+          "success_rate": 1.0,
+          "success_wilson_95": [
+            0.8864866068260312,
+            0.9999999999999999
+          ],
+          "termination_counts": {
+            "success": 30
+          },
+          "mean_time_success": 114.19516666666665,
+          "median_time_all": 125.321,
+          "median_coverage_all": 1.0,
+          "mean_repeat_rate": 3.514120500000001,
+          "mean_outside_valid_rate": 0.0,
+          "mean_gsd_reject_rate": 0.21747433333333338,
+          "outside_region_count": 0,
+          "nfz_valid_count": 0
+        },
+        "fine_minus_coarse_coverage": {
+          "mean": 0.0,
+          "bootstrap_95": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    },
+    "stage4": {
+      "rl": {
+        "coarse": {
+          "episodes": 30,
+          "success_rate": 0.0,
+          "success_wilson_95": [
+            0.0,
+            0.11351339317396876
+          ],
+          "termination_counts": {
+            "timeout": 24,
+            "out_of_bounds": 6
+          },
+          "mean_time_success": null,
+          "median_time_all": 8879.479,
+          "median_coverage_all": 0.7745525,
+          "mean_repeat_rate": 32.939163799999996,
+          "mean_outside_valid_rate": 0.809490566666667,
+          "mean_gsd_reject_rate": 0.24730736666666664,
+          "outside_region_count": 8063468,
+          "nfz_valid_count": 4420
+        },
+        "fine": {
+          "episodes": 30,
+          "success_rate": 0.0,
+          "success_wilson_95": [
+            0.0,
+            0.11351339317396876
+          ],
+          "termination_counts": {
+            "out_of_bounds": 15,
+            "timeout": 15
+          },
+          "mean_time_success": null,
+          "median_time_all": 5018.5625,
+          "median_coverage_all": 0.099701,
+          "mean_repeat_rate": 51.26832796666667,
+          "mean_outside_valid_rate": 0.7100570666666669,
+          "mean_gsd_reject_rate": 0.21550139999999998,
+          "outside_region_count": 3152224,
+          "nfz_valid_count": 11531
+        },
+        "fine_minus_coarse_coverage": {
+          "mean": -0.5367491999999999,
+          "bootstrap_95": [
+            -0.6286244033333332,
+            -0.4374508250000002
+          ]
+        }
+      },
+      "sweep_nadir": {
+        "coarse": {
+          "episodes": 30,
+          "success_rate": 1.0,
+          "success_wilson_95": [
+            0.8864866068260312,
+            0.9999999999999999
+          ],
+          "termination_counts": {
+            "success": 30
+          },
+          "mean_time_success": 3035.6645000000008,
+          "median_time_all": 3045.183,
+          "median_coverage_all": 1.0,
+          "mean_repeat_rate": 2.1738611666666663,
+          "mean_outside_valid_rate": 0.6289185333333334,
+          "mean_gsd_reject_rate": 0.0,
+          "outside_region_count": 294541,
+          "nfz_valid_count": 668
+        },
+        "fine": {
+          "episodes": 30,
+          "success_rate": 1.0,
+          "success_wilson_95": [
+            0.8864866068260312,
+            0.9999999999999999
+          ],
+          "termination_counts": {
+            "success": 30
+          },
+          "mean_time_success": 3035.6645000000008,
+          "median_time_all": 3045.183,
+          "median_coverage_all": 1.0,
+          "mean_repeat_rate": 2.1738611666666663,
+          "mean_outside_valid_rate": 0.6289185333333334,
+          "mean_gsd_reject_rate": 0.0,
+          "outside_region_count": 294541,
+          "nfz_valid_count": 668
+        },
+        "fine_minus_coarse_coverage": {
+          "mean": 0.0,
+          "bootstrap_95": [
+            0.0,
+            0.0
+          ]
+        }
+      },
+      "sweep_gimbal": {
+        "coarse": {
+          "episodes": 30,
+          "success_rate": 1.0,
+          "success_wilson_95": [
+            0.8864866068260312,
+            0.9999999999999999
+          ],
+          "termination_counts": {
+            "success": 30
+          },
+          "mean_time_success": 510.2735666666666,
+          "median_time_all": 530.553,
+          "median_coverage_all": 1.0,
+          "mean_repeat_rate": 3.9854456,
+          "mean_outside_valid_rate": 0.5671187,
+          "mean_gsd_reject_rate": 0.3282503666666667,
+          "outside_region_count": 357374,
+          "nfz_valid_count": 1084
+        },
+        "fine": {
+          "episodes": 30,
+          "success_rate": 1.0,
+          "success_wilson_95": [
+            0.8864866068260312,
+            0.9999999999999999
+          ],
+          "termination_counts": {
+            "success": 30
+          },
+          "mean_time_success": 510.2556,
+          "median_time_all": 530.553,
+          "median_coverage_all": 1.0,
+          "mean_repeat_rate": 3.985704333333333,
+          "mean_outside_valid_rate": 0.5671078666666667,
+          "mean_gsd_reject_rate": 0.32817960000000007,
+          "outside_region_count": 357374,
+          "nfz_valid_count": 1087
+        },
+        "fine_minus_coarse_coverage": {
+          "mean": 0.0,
+          "bootstrap_95": [
+            0.0,
+            0.0
+          ]
+        }
+      }
+    }
+  },
+  "training": {
+    "coarse": {
+      "actual_timesteps": 5013504,
+      "final_stage": 2,
+      "n_envs": 32,
+      "batch_size": 1024,
+      "vec_env": "subproc",
+      "fps": 2065.0,
+      "policy_entropy": 7.29,
+      "valid_action_count": 2270.0,
+      "effective_action_count": 2270.0
+    },
+    "fine": {
+      "actual_timesteps": 5013504,
+      "final_stage": 0,
+      "n_envs": 32,
+      "batch_size": 1024,
+      "vec_env": "subproc",
+      "fps": 335.0,
+      "policy_entropy": 9.15,
+      "valid_action_count": 31900.0,
+      "effective_action_count": 31900.0
+    }
+  },
+  "gifs": {
+    "count": 60,
+    "total_mb": 308.835592
+  }
+}

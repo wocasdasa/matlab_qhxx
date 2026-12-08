@@ -32,6 +32,8 @@ def test_polygon() -> None:
 def test_obs_and_mask() -> None:
     env = CoverageEnv(EnvConfig(), stage=0, seed=0)
     env.reset(seed=0)
+    assert env.cfg.coverage_target == 1.0
+    assert env.cfg.max_gsd_m == 0.10
     obs = env._get_obs()
     assert obs.shape == (env.obs_dim,), obs.shape
     assert np.all(np.isfinite(obs)) and obs.min() >= -1 and obs.max() <= 1

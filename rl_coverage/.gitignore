@@ -13,3 +13,4 @@ outputs/smoke_*/
 outputs/benchmarks/
 outputs/gsd10_*_pre_curriculum_fix_20261208/
 backup_before_*/
+outputs/gsd10_compare/pre_curriculum_fix_checkpoints/

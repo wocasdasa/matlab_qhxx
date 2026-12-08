@@ -1,0 +1,13 @@
+[rl] ep0 concave 72x72 success=False cov=0.008 t=147s steps=80 reason=out_of_bounds repeat=0.01
+[rl] ep1 convex 72x72 success=False cov=0.146 t=112s steps=64 reason=out_of_bounds repeat=0.33
+[rl] ep2 convex 72x72 success=False cov=0.267 t=8880s steps=5728 reason=timeout repeat=76.04
+{
+  "rl": {
+    "success_rate": 0.0,
+    "mean_time_success": null,
+    "median_time_all": 146.807,
+    "median_coverage_all": 0.145596,
+    "mean_repeat": 25.464219999999997,
+    "mean_turn": 387.96433333333334
+  }
+}

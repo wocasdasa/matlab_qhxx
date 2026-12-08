@@ -1,0 +1,15 @@
+# Python 运行产物
+__pycache__/
+*.pyc
+.coverage
+.venv/
+
+# 训练检查点（体积大，可由代码+seed 复现）
+ckpt/
+model_final.zip
+
+# 冒烟 / 基准 / 备份 / 修复前隔离存档（不进正式结果）
+outputs/smoke_*/
+outputs/benchmarks/
+outputs/gsd10_*_pre_curriculum_fix_20261208/
+backup_before_*/

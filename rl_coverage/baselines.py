@@ -58,8 +58,14 @@ class SweepPolicy:
         self.legs = legs
         self.leg_idx = 0
         self.started = False
-        # 摆动基线：方位角按三角波逐档扫过（-90,-60,-30,0,30,60,90,60,30,0,-30,-60）
-        self.yaw_seq = [0, 1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1]
+        # 两档使用同一物理角度序列，再映射到各自的最近离散档。
+        physical_yaw_deg = np.array(
+            [-90, -60, -30, 0, 30, 60, 90, 60, 30, 0, -30, -60], dtype=float
+        )
+        self.yaw_seq = [
+            int(np.argmin(np.abs(env.yaw_targets - math.radians(target))))
+            for target in physical_yaw_deg
+        ]
         self.yaw_ptr = 0
 
     def _target(self) -> np.ndarray:
@@ -128,14 +134,25 @@ class SweepPolicy:
         return env._mask_index(action)
 
 
-def run_scripted_episode(env: CoverageEnv, policy: Optional[SweepPolicy], max_steps: int = 20000):
-    """用脚本策略跑完一个回合（环境须已 reset，策略须在该区域上构造），返回 (info, traj)。"""
+def run_scripted_episode(
+    env: CoverageEnv,
+    policy: Optional[SweepPolicy],
+    max_steps: int = 20000,
+    reset_seed: Optional[int] = None,
+    on_step=None,
+):
+    """显式重置后运行脚本策略；首帧和每步后触发回调，返回 (info, traj)。"""
+    env.reset(seed=reset_seed)
     if policy is None:
         policy = SweepPolicy(env, sweep_gimbal=False)
+    if on_step is not None:
+        on_step(env)
     info = env._info()
     for _ in range(max_steps):
         action = policy.act()
         obs, reward, terminated, truncated, info = env.step(action)
+        if on_step is not None:
+            on_step(env)
         if terminated or truncated:
             break
     return info, env.traj

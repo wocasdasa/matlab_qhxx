@@ -88,7 +88,7 @@ class SweepPolicy:
         L = float(np.linalg.norm(e - s))
         u = (e - s) / L
         proj = float(np.clip(np.dot(env.pos - s, u), 0.0, L))
-        lookahead = min(L - proj, 2.0 * env.cfg.R_min)
+        lookahead = min(L - proj, 1.0 * env.cfg.R_min)  # 2R_min 会在转弯段绕行约 3 倍距离，导致基线超时
         return s + u * (proj + lookahead)
 
     def act(self) -> np.ndarray:

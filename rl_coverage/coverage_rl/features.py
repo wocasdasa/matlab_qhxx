@@ -9,11 +9,11 @@ import torch.nn as nn
 from stable_baselines3.common.torch_layers import BaseFeaturesExtractor
 
 
-def _cnn(in_ch: int, width: int) -> nn.Sequential:
+def _cnn(in_ch: int, width: int, pool: int = 4) -> nn.Sequential:
     return nn.Sequential(
         nn.Conv2d(in_ch, width, 3, padding=1), nn.ReLU(),
         nn.Conv2d(width, 2 * width, 3, padding=1, stride=2), nn.ReLU(),
-        nn.AdaptiveAvgPool2d(1), nn.Flatten(),
+        nn.AdaptiveAvgPool2d(pool), nn.Flatten(),
     )
 
 
@@ -31,11 +31,13 @@ class CoverageExtractor(BaseFeaturesExtractor):
         self.global_shape = global_shape
         self.n_local = n_local
         self.n_global = n_global
-        self.local_net = _cnn(local_shape[0], 16)
-        self.global_net = _cnn(global_shape[0], 16)
+        pool = 4  # 保留 4×4 空间布局，避免全局平均把"剩余未覆盖在哪"平均掉
+        self.local_net = _cnn(local_shape[0], 16, pool)
+        self.global_net = _cnn(global_shape[0], 16, pool)
+        cnn_dim = 2 * 16 * pool * pool  # 每路卷积输出扁平维度 = 2*width×pool²
         self.scalar_net = nn.Sequential(nn.Linear(n_scalar, 64), nn.ReLU())
         self.head = nn.Sequential(
-            nn.Linear(32 + 32 + 64, features_dim), nn.ReLU(),
+            nn.Linear(2 * cnn_dim + 64, features_dim), nn.ReLU(),
         )
 
     def forward(self, obs: torch.Tensor) -> torch.Tensor:

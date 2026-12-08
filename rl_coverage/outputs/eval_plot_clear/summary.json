@@ -1,0 +1,8 @@
+{
+  "rl": {
+    "success_rate": 0.5,
+    "mean_time_success": 513.5,
+    "mean_repeat": 4.18905,
+    "mean_turn": 20.34
+  }
+}

@@ -1,0 +1,3 @@
+policy,episode,region_kind,cells,nfz,success,coverage,time_s,steps,repeat_rate,turn_total
+rl,0,convex,72x72,0,1,0.9804,513.5,322,8.1209,34.19
+rl,1,convex,72x72,0,0,0.3469,253.1,159,0.2572,6.49

@@ -399,7 +399,7 @@ class CoverageEnv(gym.Env):
         if not mask[self._mask_index(a)]:
             # 被屏蔽的动作：按"原地直飞最小步"处理并扣分，避免环境卡死
             a = np.array([0, (c.n_lat - 1) // 2, 0, (c.n_yaw - 1) // 2])
-            penalty_invalid = c.penalty_fail / 2.0
+            penalty_invalid = -c.penalty_fail / 2.0  # 正数罚额：penalty_fail=-20 时罚 10 分（奖励中做减法）
         else:
             penalty_invalid = 0.0
 

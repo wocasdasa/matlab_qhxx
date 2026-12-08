@@ -23,8 +23,9 @@ class CurriculumCallback(BaseCallback):
         self.episode_count = 0
         self.last_stage = 0
 
-    def _base_env(self):
-        return self.training_env.envs[0].unwrapped
+    def _base_envs(self):
+        """全部并行环境的 base env（升级必须广播到每个 env，否则其余环境永远停在旧阶段）。"""
+        return [e.unwrapped for e in self.training_env.envs]
 
     def _on_step(self) -> bool:
         for info in self.locals.get("infos", []):
@@ -38,22 +39,23 @@ class CurriculumCallback(BaseCallback):
         return True
 
     def _maybe_promote(self) -> None:
-        env = self._base_env()
+        envs = self._base_envs()
+        env = envs[0]
         if env.stage >= env.n_stages - 1 or len(self.successes) < self.window:
             return
         rate = sum(self.successes) / len(self.successes)
         mean_r = sum(self.rewards) / len(self.rewards)
         if rate >= self.promote_threshold:
-            env.set_stage(env.stage + 1)
+            for e in envs:  # 广播：全部并行环境同步进入下一阶段
+                e.set_stage(env.stage + 1)
             self.successes.clear()
             self.rewards.clear()
             if self.verbose:
                 print(f"[curriculum] episodes={self.episode_count} success={rate:.2f} "
-                      f"mean_reward={mean_r:.1f} -> stage {env.stage}")
+                      f"mean_reward={mean_r:.1f} -> stage {env.stage} (all {len(envs)} envs)")
         elif self.verbose:
             print(f"[curriculum] episodes={self.episode_count} success={rate:.2f} "
                   f"mean_reward={mean_r:.1f} (stage {env.stage})")
 
     def _on_training_end(self) -> None:
-        env = self._base_env()
-        self.last_stage = env.stage
+        self.last_stage = self._base_envs()[0].stage

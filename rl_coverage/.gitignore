@@ -9,8 +9,12 @@ ckpt/
 model_final.zip
 
 # 冒烟 / 基准 / 备份 / 修复前隔离存档（不进正式结果）
+outputs/smoke_archive/
 outputs/smoke_*/
 outputs/benchmarks/
-outputs/gsd10_*_pre_curriculum_fix_20261208/
+outputs/r1_archive_prefix_*/
 backup_before_*/
-outputs/gsd10_compare/pre_curriculum_fix_checkpoints/
+outputs/r1_compare/pre_curriculum_fix_checkpoints/
+
+# GSD 实验前的旧产物
+outputs/legacy_before_gsd/

@@ -1,6 +1,6 @@
 # v2 粗/细云台档对照报告 —— 奖励/课程/观测修复后
 
-> v1 报告见 `outputs/gsd10_compare/report.md`（两组 0% 成功）。本报告为同任务在五项修复后的第二轮（v2）结果。
+> v1 报告见 `outputs/r1_compare/report.md`（两组 0% 成功）。本报告为同任务在五项修复后的第二轮（v2）结果。
 
 ## 相对 v1 的改动
 
@@ -46,7 +46,7 @@
 ## 产物索引
 
 - 学习曲线（确定性口径）：`learning_curve.csv` / `learning_curve.png`
-- 粗档 30 GIF+30 PNG：`stage4/coarse_ent0/stochastic/`（采样模式，含三类策略）
-- 细档 10 GIF+10 PNG：`stage4/fine_ent0/stochastic/`
-- 各口径 metrics/summary/eval.log：`stage4/<模型>/<模式>/`
-- 训练产物：`../../v2_coarse/` `../../v2_fine/` `../../v2_coarse_ent0/` `../../v2_fine_ent0(b)/`（模型 zip 不入库，可由代码+seed 复现）
+- 粗档 30 GIF+30 PNG：`final_stage4_30regions/coarse_finetuned_sampling/`（采样模式，含三类策略）
+- 细档 10 GIF+10 PNG：`final_stage4_30regions/fine_finetuned_sampling/`
+- 各口径 metrics/summary/eval.log：`final_stage4_30regions/<模型>_<模式>/`
+- 训练产物：`../../r2_train_coarse_10M/` `../../r2_train_fine_10M/` `../../r2_finetune_coarse_stage4_ent0_11M/` `../../r2_finetune_fine_stage4_ent0_1M2/` `../../r2_finetune_fine_stage4_ent0_2M4/`（模型 zip 不入库，可由代码+seed 复现）

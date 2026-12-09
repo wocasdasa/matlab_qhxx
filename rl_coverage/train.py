@@ -17,7 +17,7 @@ from typing import Callable, Sequence
 
 import torch
 from sb3_contrib import MaskablePPO
-from stable_baselines3.common.callbacks import CheckpointCallback
+from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
 
@@ -43,6 +43,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--fixed-step", type=float, default=None, help="基线：固定步长时间 (s)")
     p.add_argument("--resume", type=str, default=None, help="从该模型继续训练")
     p.add_argument("--ent-coef", type=float, default=0.01)
+    p.add_argument("--ent-coef-end", type=float, default=0.001,
+                   help="熵系数线性退火终点（从 --ent-coef 随训练进度线性降到该值）")
     return p.parse_args(argv)
 
 
@@ -51,6 +53,21 @@ def make_env(seed: int, rank: int, cfg: EnvConfig, stage: int) -> Callable[[], M
         return Monitor(CoverageEnv(cfg, stage=stage, seed=seed + rank))
 
     return _init
+
+
+class EntropyAnnealCallback(BaseCallback):
+    """熵系数线性退火：SB3 的 ent_coef 不支持 callable，改为每个 rollout 前直接改模型属性。"""
+
+    def __init__(self, start: float, end: float, total_timesteps: int, verbose: int = 0) -> None:
+        super().__init__(verbose)
+        self.start = start
+        self.end = end
+        self.total = total_timesteps
+
+    def _on_step(self) -> bool:
+        progress = 1.0 - min(self.model.num_timesteps / max(self.total, 1), 1.0)
+        self.model.ent_coef = self.end + (self.start - self.end) * progress
+        return True
 
 
 def main() -> None:
@@ -84,7 +101,10 @@ def main() -> None:
         f"[train] device={device} envs={args.n_envs} timesteps={args.timesteps} "
         f"grid={cfg.gimbal_grid} actions={cfg.n_dist * cfg.n_lat * cfg.n_pitch * cfg.n_yaw} "
         f"batch_size={args.batch_size} vec_env={args.vec_env} "
-        f"lock_gimbal={cfg.lock_gimbal} fixed_step_time={cfg.fixed_step_time}",
+        f"lock_gimbal={cfg.lock_gimbal} fixed_step_time={cfg.fixed_step_time} "
+        f"ent_coef={args.ent_coef}->{args.ent_coef_end} "
+        f"min_step={cfg.min_step_m}m recovery={cfg.camera_recovery_s}s "
+        f"cov_target={cfg.cov_target_start}->{cfg.coverage_target} w_approach={cfg.w_approach}",
         flush=True,
     )
 
@@ -103,6 +123,7 @@ def main() -> None:
 
     callbacks = [
         CurriculumCallback(eval_every=20, window=50, promote_threshold=0.8, verbose=1),
+        EntropyAnnealCallback(args.ent_coef, args.ent_coef_end, args.timesteps),
         CheckpointCallback(
             save_freq=max(400_000 // args.n_envs, 1),
             save_path=str(out_dir / "ckpt"), name_prefix="rl",

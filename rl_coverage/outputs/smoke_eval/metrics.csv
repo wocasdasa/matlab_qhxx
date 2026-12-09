@@ -1,2 +1,0 @@
-policy,episode,region_kind,cells,nfz,success,coverage,time_s,steps,repeat_rate,turn_total
-rl,0,rect,24x24,0,0,0.0365,1401.8,905,1.474,181.0

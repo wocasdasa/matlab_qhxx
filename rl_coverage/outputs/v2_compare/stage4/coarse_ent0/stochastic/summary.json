@@ -1,0 +1,26 @@
+{
+  "rl": {
+    "success_rate": 0.9333333333333333,
+    "mean_time_success": 2505.7445,
+    "median_time_all": 2443.3230000000003,
+    "median_coverage_all": 1.0,
+    "mean_repeat": 5.506584466666666,
+    "mean_turn": 177.98537666666664
+  },
+  "sweep_nadir": {
+    "success_rate": 1.0,
+    "mean_time_success": 9645.607733333334,
+    "median_time_all": 9646.389500000001,
+    "median_coverage_all": 1.0,
+    "mean_repeat": 2.143402266666667,
+    "mean_turn": 219.79930000000004
+  },
+  "sweep_gimbal": {
+    "success_rate": 1.0,
+    "mean_time_success": 1645.9176,
+    "median_time_all": 1672.809,
+    "median_coverage_all": 1.0,
+    "mean_repeat": 5.466398033333333,
+    "mean_turn": 44.947179999999996
+  }
+}

@@ -1,0 +1,4 @@
+policy,episode,region_kind,cells,nfz,region_hash,success,coverage,time_s,steps,termination_reason,repeat_rate,turn_total,outside_valid_rate,gsd_reject_rate,new_per_image,outside_region_count,nfz_valid_count,image_count,geometry_cells,valid_cells,gsd_rejected_cells
+rl,0,concave,134x134,0,5ae1e2aec43e3e3ec929229b1030373da5ed469482f3a9769ab039acced597a9,0,0.000369,27708.785,26462,timeout,0.529629,3577.6995,0.998012,0.315101,7.6e-05,1441649,0,26462,2109098,1444520,664578
+rl,1,convex,134x134,0,dfc5594df58dd0afcf8ef0c8b5c7fa9f34e4249a1d158f76b71b390834c7d2e0,0,0.600712,27708.964,26554,timeout,196.555204,3493.7881,0.002233,0.106226,0.1715,3345,0,26554,1676021,1497984,178037
+rl,2,convex,134x134,0,fd23aa9202287f4098aa317cfe6732e36593831342a39610726b6a8b4692a435,0,0.0,27708.071,26856,timeout,0.0,3580.9227,1.0,0.581521,0.0,316811,0,26856,757054,316811,440243

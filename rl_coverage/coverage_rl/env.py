@@ -68,7 +68,8 @@ def convex_hull(points: np.ndarray) -> np.ndarray:
 @dataclass
 class EnvConfig:
     # 几何与运动
-    cell_size: float = 30.0          # 网格边长 d (m)，也是最小分辨率 delta 的默认取值
+    cell_size: float = 30.0          # 网格边长 d (m)
+    min_step_m: float = 20.0         # 最小步长下限 delta (m)
     V: float = 19.4                  # 空速 (m/s)，CW-25E 巡航
     R_min: float = 150.0             # 最小转弯半径 (m)
     H: float = 300.0                 # 离地高度 (m)
@@ -77,6 +78,7 @@ class EnvConfig:
     omega_yaw_deg: float = 60.0      # 方位轴角速度 (deg/s)
     theta_max_deg: float = 45.0      # 俯仰上限（相对天底）
     psi_max_deg: float = 90.0        # 方位上限（相对机头）
+    camera_recovery_s: float = 0.7   # 相机恢复时间 (s)，加在云台转动时间之后
     gimbal_angle_res_deg: float = 1.0  # 物理最小转角，决定 delta 的第二项
     gimbal_grid: str = "coarse"      # coarse=9°/30°；fine=3°/5°
     # 相机（DJI P1 配 DL 50mm 的视场）
@@ -91,19 +93,23 @@ class EnvConfig:
     n_lat: int = 9                   # 横向档位：-1 ~ 1 倍半锥角
     # 观测
     n_local: int = 16                # 局部覆盖图边长（格）
-    n_global: int = 16                # 全局降采样覆盖图边长（块）
+    n_global: int = 32                # 全局降采样覆盖图边长（块）：大区域下保持全局可分辨
     # 回合
     start_margin_cells: int = 6       # 起点在区域外包框外的距离（格）
     bounds_margin_cells: int = 20     # 允许活动范围相对区域外包框的余量（格）
-    coverage_target: float = 1.0      # 100% required 格子有效覆盖才成功
+    coverage_target: float = 1.0      # 最终阶段：100% required 格子有效覆盖才成功
+    cov_target_start: float = 0.8     # stage0 的覆盖门槛，随课程线性升到 coverage_target
     time_limit_factor: float = 3.0    # 时间上限 = 往返扫描估算时间 × 该系数
     # 奖励权重
     w_new: float = 100.0              # 全部覆盖累计 +100
+    w_approach: float = 1.0           # 向最近未覆盖格逼近的距离塑形（势函数型，每格 +1）
     w_turn: float = 1.0               # 每步 |phi|/pi 的扣分
     w_repeat: float = 20.0            # 重复覆盖比例的扣分
     w_step: float = 0.02              # 每步固定扣分（时间代价）
     bonus_success: float = 50.0
+    success_bonus_min_frac: float = 0.25  # 成功奖下限比例：拖到时限只拿 25%
     penalty_fail: float = -20.0
+    penalty_oob: float = -5.0         # 出界专用扣分（低于超时罚，避免"躲界内转圈"局部最优）
     # 基线用：固定步长 / 锁定云台
     fixed_step_time: Optional[float] = None  # 给定则步长 = V × 该时间，云台视为已转到位
     lock_gimbal: bool = False               # True 时云台锁定竖直向下
@@ -148,7 +154,7 @@ class CoverageEnv(gym.Env):
         if c.max_gsd_m < c.gsd_nadir_m:
             raise ValueError("max_gsd_m 不能小于 gsd_nadir_m，否则正下视也无效")
         self.d = c.cell_size
-        self.delta = max(c.cell_size, c.V * (c.gimbal_angle_res_deg / c.omega_pitch_deg))
+        self.delta = max(c.min_step_m, c.V * (c.gimbal_angle_res_deg / c.omega_pitch_deg))
         # 最短步长时间：相机最小拍摄间隔 = delta / V，保证没有"零步长原地连拍"的动作
         self.t_dwell = self.delta / c.V
         self.omega_p = c.omega_pitch_deg * DEG
@@ -175,7 +181,7 @@ class CoverageEnv(gym.Env):
 
         n_loc = 2 * c.n_local * c.n_local
         n_glob = 2 * c.n_global * c.n_global
-        self.n_scalar = 9
+        self.n_scalar = 12
         self.obs_dim = n_loc + n_glob + self.n_scalar
         self.observation_space = spaces.Box(low=-1.0, high=1.0, shape=(self.obs_dim,), dtype=np.float32)
 
@@ -183,6 +189,7 @@ class CoverageEnv(gym.Env):
         self.stages = self.default_stages()
         self.stage = 0
         self.episode_stage = 0
+        self.episode_cov_target = self._cov_target_for(0)
         self.set_stage(stage)
 
         self.reset(seed=seed)
@@ -192,10 +199,10 @@ class CoverageEnv(gym.Env):
     def default_stages() -> List[Dict]:
         return [
             dict(nx=24, ny=24, shapes=("rect",), nfz_max=0),
-            dict(nx=32, ny=32, shapes=("rect", "convex"), nfz_max=1),
-            dict(nx=40, ny=40, shapes=("rect", "convex", "concave"), nfz_max=1),
-            dict(nx=56, ny=56, shapes=("rect", "convex", "concave"), nfz_max=2),
-            dict(nx=72, ny=72, shapes=("convex", "concave"), nfz_max=2),
+            dict(nx=40, ny=40, shapes=("rect", "convex"), nfz_max=0),
+            dict(nx=64, ny=64, shapes=("rect", "convex", "concave"), nfz_max=0),
+            dict(nx=96, ny=96, shapes=("rect", "convex", "concave"), nfz_max=0),
+            dict(nx=134, ny=134, shapes=("convex", "concave"), nfz_max=0),
         ]
 
     @property
@@ -204,6 +211,12 @@ class CoverageEnv(gym.Env):
 
     def set_stage(self, stage: int) -> None:
         self.stage = int(np.clip(stage, 0, self.n_stages - 1))
+
+    def _cov_target_for(self, stage: int) -> float:
+        """课程化覆盖门槛：stage0 取 cov_target_start，线性升到最终阶段的 coverage_target。"""
+        span = max(self.n_stages - 1, 1)
+        frac = min(max(stage, 0), span) / span
+        return self.cfg.cov_target_start + (self.cfg.coverage_target - self.cfg.cov_target_start) * frac
 
     def _make_polygon(self, kind: str, rng: np.random.Generator, W: float, Hh: float) -> np.ndarray:
         if kind == "rect":
@@ -282,6 +295,7 @@ class CoverageEnv(gym.Env):
     def reset(self, *, seed: Optional[int] = None, options: Optional[dict] = None):
         super().reset(seed=seed)
         self.episode_stage = self.stage
+        self.episode_cov_target = self._cov_target_for(self.episode_stage)  # 门槛随本回合阶段冻结
         rng = np.random.default_rng(self.np_random.integers(0, 2**32 - 1))
         self._make_region(rng)
         self.t = 0.0
@@ -310,7 +324,8 @@ class CoverageEnv(gym.Env):
             steps=int(self.steps),
             turn_total=float(self.turn_total),
             repeat_rate=float(self.repeat_cells / max(self.n_required, 1)),
-            is_success=bool(frac >= self.cfg.coverage_target),
+            is_success=bool(frac >= self.episode_cov_target),
+            coverage_target=float(self.episode_cov_target),
             stage=int(self.episode_stage),
             region_kind=self.region_kind,
             region_cells=(self.nx, self.ny),
@@ -365,7 +380,8 @@ class CoverageEnv(gym.Env):
             dt_p = np.abs(self.pitch_targets - self.pitch) / self.omega_p
             dt_y = np.abs(self.yaw_targets - self.yaw) / self.omega_y
             dt_rot = np.maximum(dt_p[:, None], dt_y[None, :])
-            cone = self.cfg.V * np.maximum(dt_rot, self.t_dwell)  # 锥高 = V × max(转动时间, 最短步长)
+            dt_total = dt_rot + self.cfg.camera_recovery_s  # 转动时间 + 相机恢复时间
+            cone = self.cfg.V * np.maximum(dt_total, self.t_dwell)  # 锥高 = V × max(转动+恢复, 最短步长)
         if c.fixed_step_time is not None:
             cone = np.full_like(cone, self.cfg.V * c.fixed_step_time)
 
@@ -467,6 +483,7 @@ class CoverageEnv(gym.Env):
     def step(self, action):
         a = self.decode_action(action)
         c = self.cfg
+        old_pos = np.array(self.pos, dtype=float)  # 方向塑形用：本步起点
         mask = self.action_masks()
         if not mask[self._mask_index(a)]:
             # 被屏蔽的动作：按"原地直飞最小步"处理并扣分，避免环境卡死
@@ -486,7 +503,7 @@ class CoverageEnv(gym.Env):
             cone = c.V * dt_rot
         else:
             dt_rot = max(abs(pitch_t - self.pitch) / self.omega_p, abs(yaw_t - self.yaw) / self.omega_y)
-            cone = c.V * max(dt_rot, self.t_dwell)   # 与 action_masks 一致：没有零步长动作
+            cone = c.V * max(dt_rot + c.camera_recovery_s, self.t_dwell)   # 与 action_masks 一致：转动+恢复时间
         rho = max(self.delta, float(self.dist_fracs[a[0]]) * cone)
         if cone < self.delta:
             rho = cone
@@ -522,24 +539,41 @@ class CoverageEnv(gym.Env):
         self.cover_count += new_cells
         self.repeat_cells += repeat
 
+        # 方向塑形（势函数型）：向最近未覆盖 required 格逼近给正奖励、远离给负，往返振荡净零
+        approach = 0.0
+        if c.w_approach > 0.0:
+            rem = self.required & (self.covered == 0)
+            if rem.any():
+                rix, riy = np.nonzero(rem)
+                gx = (rix + 0.5) * self.d
+                gy = (riy + 0.5) * self.d
+                d_old = math.sqrt(float(np.min((gx - old_pos[0]) ** 2 + (gy - old_pos[1]) ** 2)))
+                d_new = math.sqrt(float(np.min((gx - new_pos[0]) ** 2 + (gy - new_pos[1]) ** 2)))
+                approach = c.w_approach * (d_old - d_new) / self.d
+
         reward = c.w_new * new_cells / max(self.n_required, 1) \
+            + approach \
             - c.w_repeat * repeat / max(self.n_required, 1) \
             - c.w_turn * abs(phi) / math.pi \
             - c.w_step - penalty_invalid
 
         frac_cov = self.cover_count / max(self.n_required, 1)
-        terminated = bool(frac_cov >= c.coverage_target)
+        terminated = bool(frac_cov >= self.episode_cov_target)
         truncated = False
         out = not self._in_bounds(np.array(new_pos[0]), np.array(new_pos[1]))
         if out:
             truncated = True
-            reward += c.penalty_fail
+            reward += c.penalty_oob
         if self.t >= self.T_max:
             truncated = True
             reward += c.penalty_fail
         if terminated:
             self.termination_reason = "success"
-            reward += c.bonus_success
+            # 成功奖按剩余时间折减：立即完成拿全额，拖到时限只拿 success_bonus_min_frac
+            remaining = max(0.0, 1.0 - self.t / self.T_max)
+            reward += c.bonus_success * (
+                c.success_bonus_min_frac + (1.0 - c.success_bonus_min_frac) * remaining
+            )
         elif out:
             self.termination_reason = "out_of_bounds"
         elif self.t >= self.T_max:
@@ -590,6 +624,20 @@ class CoverageEnv(gym.Env):
         half = max(W, Hh) / 2.0
         ix, iy = self._cell_index(np.array(self.pos[0]), np.array(self.pos[1]))
         over = 1.0 if (0 <= ix < self.nx and 0 <= iy < self.ny and self.required[ix, iy]) else 0.0
+        # 全局指引标量：指向最近未覆盖 required 格的方位与距离（世界系）
+        rem = self.required & (self.covered == 0)
+        if rem.any():
+            rix, riy = np.nonzero(rem)
+            gx = (rix + 0.5) * self.d
+            gy = (riy + 0.5) * self.d
+            sq = (gx - self.pos[0]) ** 2 + (gy - self.pos[1]) ** 2
+            j = int(np.argmin(sq))
+            dist = math.sqrt(float(sq[j]))
+            guide_x = (gx[j] - self.pos[0]) / dist if dist > 1e-9 else 0.0
+            guide_y = (gy[j] - self.pos[1]) / dist if dist > 1e-9 else 0.0
+            guide_dist = min(dist / half, 1.0)
+        else:
+            guide_x = guide_y = guide_dist = 0.0
         scalars = np.array([
             (self.pos[0] - cx) / half,
             (self.pos[1] - cy) / half,
@@ -600,6 +648,9 @@ class CoverageEnv(gym.Env):
             self.cover_count / max(self.n_required, 1),
             min(self.t / self.T_max, 1.0),
             over,
+            guide_x,
+            guide_y,
+            guide_dist,
         ], dtype=np.float32)
         obs = np.concatenate([self._local_map().ravel(), self._global_map().ravel(), scalars])
         return np.clip(obs, -1.0, 1.0).astype(np.float32)

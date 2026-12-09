@@ -21,9 +21,9 @@ POLICIES = ("rl", "sweep_nadir", "sweep_gimbal")
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--root", default="outputs/gsd10_compare")
-    parser.add_argument("--coarse-train", default="outputs/gsd10_coarse")
-    parser.add_argument("--fine-train", default="outputs/gsd10_fine")
+    parser.add_argument("--root", default="outputs/r1_compare")
+    parser.add_argument("--coarse-train", default="outputs/r1_train_coarse_5M")
+    parser.add_argument("--fine-train", default="outputs/r1_train_fine_5M")
     return parser.parse_args(argv)
 
 

@@ -1,0 +1,116 @@
+[rl] ep0 concave 134x134 success=True cov=1.000 t=1953s steps=1038 reason=success repeat=5.75
+[rl] ep1 convex 134x134 success=True cov=1.000 t=2638s steps=1325 reason=success repeat=5.20
+[rl] ep2 convex 134x134 success=True cov=1.000 t=2527s steps=1212 reason=success repeat=4.53
+[rl] ep3 concave 134x134 success=True cov=1.000 t=2359s steps=1182 reason=success repeat=5.53
+[rl] ep4 convex 134x134 success=True cov=1.000 t=2902s steps=1443 reason=success repeat=5.44
+[rl] ep5 concave 134x134 success=True cov=1.000 t=2597s steps=1308 reason=success repeat=5.52
+[rl] ep6 convex 134x134 success=True cov=1.000 t=3263s steps=1608 reason=success repeat=5.78
+[rl] ep7 concave 134x134 success=True cov=1.000 t=2728s steps=1323 reason=success repeat=5.76
+[rl] ep8 concave 134x134 success=True cov=1.000 t=1739s steps=916 reason=success repeat=5.14
+[rl] ep9 convex 134x134 success=True cov=1.000 t=2978s steps=1491 reason=success repeat=5.65
+[rl] ep10 concave 134x134 success=True cov=1.000 t=2279s steps=1112 reason=success repeat=4.90
+[rl] ep11 concave 134x134 success=True cov=1.000 t=1765s steps=917 reason=success repeat=5.44
+[rl] ep12 concave 134x134 success=True cov=1.000 t=2631s steps=1276 reason=success repeat=5.78
+[rl] ep13 concave 134x134 success=True cov=1.000 t=1656s steps=861 reason=success repeat=5.27
+[rl] ep14 concave 134x134 success=True cov=1.000 t=3171s steps=1530 reason=success repeat=7.22
+[rl] ep15 concave 134x134 success=True cov=1.000 t=1882s steps=971 reason=success repeat=5.03
+[rl] ep16 concave 134x134 success=True cov=1.000 t=1699s steps=870 reason=success repeat=5.83
+[rl] ep17 convex 134x134 success=True cov=1.000 t=2340s steps=1180 reason=success repeat=5.11
+[rl] ep18 concave 134x134 success=True cov=1.000 t=3228s steps=1657 reason=success repeat=9.84
+[rl] ep19 convex 134x134 success=True cov=1.000 t=3312s steps=1645 reason=success repeat=5.87
+[rl] ep20 concave 134x134 success=True cov=1.000 t=1215s steps=658 reason=success repeat=4.97
+[rl] ep21 concave 134x134 success=True cov=1.000 t=1939s steps=973 reason=success repeat=4.64
+[rl] ep22 concave 134x134 success=False cov=0.193 t=404s steps=205 reason=out_of_bounds repeat=0.29
+[rl] ep23 convex 134x134 success=True cov=1.000 t=3718s steps=1813 reason=success repeat=5.30
+[rl] ep24 concave 134x134 success=True cov=1.000 t=2262s steps=1093 reason=success repeat=4.95
+[rl] ep25 concave 134x134 success=True cov=1.000 t=1846s steps=994 reason=success repeat=6.29
+[rl] ep26 concave 134x134 success=False cov=0.298 t=447s steps=200 reason=out_of_bounds repeat=0.46
+[rl] ep27 concave 134x134 success=True cov=1.000 t=3989s steps=2037 reason=success repeat=11.85
+[rl] ep28 convex 134x134 success=True cov=1.000 t=2896s steps=1464 reason=success repeat=5.91
+[rl] ep29 concave 134x134 success=True cov=1.000 t=2647s steps=1307 reason=success repeat=5.94
+[sweep_nadir] ep0 concave 134x134 success=True cov=1.000 t=9860s steps=1893 reason=success repeat=2.19
+[sweep_nadir] ep1 convex 134x134 success=True cov=1.000 t=9495s steps=1823 reason=success repeat=2.05
+[sweep_nadir] ep2 convex 134x134 success=True cov=1.000 t=9682s steps=1859 reason=success repeat=2.14
+[sweep_nadir] ep3 concave 134x134 success=True cov=1.000 t=9594s steps=1842 reason=success repeat=2.20
+[sweep_nadir] ep4 convex 134x134 success=True cov=1.000 t=9751s steps=1872 reason=success repeat=2.12
+[sweep_nadir] ep5 concave 134x134 success=True cov=1.000 t=9568s steps=1837 reason=success repeat=2.08
+[sweep_nadir] ep6 convex 134x134 success=True cov=1.000 t=9813s steps=1884 reason=success repeat=2.22
+[sweep_nadir] ep7 concave 134x134 success=True cov=1.000 t=9490s steps=1822 reason=success repeat=2.05
+[sweep_nadir] ep8 concave 134x134 success=True cov=1.000 t=9511s steps=1826 reason=success repeat=2.07
+[sweep_nadir] ep9 convex 134x134 success=True cov=1.000 t=9776s steps=1877 reason=success repeat=2.08
+[sweep_nadir] ep10 concave 134x134 success=True cov=1.000 t=9625s steps=1848 reason=success repeat=2.14
+[sweep_nadir] ep11 concave 134x134 success=True cov=1.000 t=9636s steps=1850 reason=success repeat=2.21
+[sweep_nadir] ep12 concave 134x134 success=True cov=1.000 t=9886s steps=1898 reason=success repeat=2.22
+[sweep_nadir] ep13 concave 134x134 success=True cov=1.000 t=9896s steps=1900 reason=success repeat=2.23
+[sweep_nadir] ep14 concave 134x134 success=True cov=1.000 t=9876s steps=1896 reason=success repeat=2.19
+[sweep_nadir] ep15 concave 134x134 success=True cov=1.000 t=9771s steps=1876 reason=success repeat=2.08
+[sweep_nadir] ep16 concave 134x134 success=True cov=1.000 t=9522s steps=1828 reason=success repeat=2.12
+[sweep_nadir] ep17 convex 134x134 success=True cov=1.000 t=9635s steps=1850 reason=success repeat=2.12
+[sweep_nadir] ep18 concave 134x134 success=True cov=1.000 t=9792s steps=1880 reason=success repeat=2.09
+[sweep_nadir] ep19 convex 134x134 success=True cov=1.000 t=9694s steps=1861 reason=success repeat=2.11
+[sweep_nadir] ep20 concave 134x134 success=True cov=1.000 t=8948s steps=1718 reason=success repeat=2.26
+[sweep_nadir] ep21 concave 134x134 success=True cov=1.000 t=9553s steps=1834 reason=success repeat=2.11
+[sweep_nadir] ep22 concave 134x134 success=True cov=1.000 t=9589s steps=1841 reason=success repeat=2.21
+[sweep_nadir] ep23 convex 134x134 success=True cov=1.000 t=9803s steps=1882 reason=success repeat=2.12
+[sweep_nadir] ep24 concave 134x134 success=True cov=1.000 t=9834s steps=1888 reason=success repeat=2.16
+[sweep_nadir] ep25 concave 134x134 success=True cov=1.000 t=9657s steps=1854 reason=success repeat=2.12
+[sweep_nadir] ep26 concave 134x134 success=True cov=1.000 t=10084s steps=1936 reason=success repeat=2.23
+[sweep_nadir] ep27 concave 134x134 success=True cov=1.000 t=9281s steps=1782 reason=success repeat=2.09
+[sweep_nadir] ep28 convex 134x134 success=True cov=1.000 t=9417s steps=1808 reason=success repeat=2.23
+[sweep_nadir] ep29 concave 134x134 success=True cov=1.000 t=9323s steps=1790 reason=success repeat=2.07
+[sweep_gimbal] ep0 concave 134x134 success=True cov=1.000 t=1720s steps=1432 reason=success repeat=5.78
+[sweep_gimbal] ep1 convex 134x134 success=True cov=1.000 t=1590s steps=1324 reason=success repeat=5.05
+[sweep_gimbal] ep2 convex 134x134 success=True cov=1.000 t=1778s steps=1481 reason=success repeat=5.85
+[sweep_gimbal] ep3 concave 134x134 success=True cov=1.000 t=1684s steps=1402 reason=success repeat=5.84
+[sweep_gimbal] ep4 convex 134x134 success=True cov=1.000 t=1626s steps=1354 reason=success repeat=4.94
+[sweep_gimbal] ep5 concave 134x134 success=True cov=1.000 t=1367s steps=1138 reason=success repeat=4.70
+[sweep_gimbal] ep6 convex 134x134 success=True cov=1.000 t=1763s steps=1468 reason=success repeat=6.11
+[sweep_gimbal] ep7 concave 134x134 success=True cov=1.000 t=1590s steps=1324 reason=success repeat=4.91
+[sweep_gimbal] ep8 concave 134x134 success=True cov=1.000 t=1597s steps=1330 reason=success repeat=4.89
+[sweep_gimbal] ep9 convex 134x134 success=True cov=1.000 t=1655s steps=1378 reason=success repeat=4.79
+[sweep_gimbal] ep10 concave 134x134 success=True cov=1.000 t=1763s steps=1468 reason=success repeat=5.71
+[sweep_gimbal] ep11 concave 134x134 success=True cov=1.000 t=1763s steps=1468 reason=success repeat=5.81
+[sweep_gimbal] ep12 concave 134x134 success=True cov=1.000 t=1748s steps=1456 reason=success repeat=5.98
+[sweep_gimbal] ep13 concave 134x134 success=True cov=1.000 t=1722s steps=1434 reason=success repeat=5.96
+[sweep_gimbal] ep14 concave 134x134 success=True cov=1.000 t=1720s steps=1432 reason=success repeat=5.97
+[sweep_gimbal] ep15 concave 134x134 success=True cov=1.000 t=1554s steps=1294 reason=success repeat=4.85
+[sweep_gimbal] ep16 concave 134x134 success=True cov=1.000 t=1381s steps=1150 reason=success repeat=4.95
+[sweep_gimbal] ep17 convex 134x134 success=True cov=1.000 t=1748s steps=1456 reason=success repeat=5.73
+[sweep_gimbal] ep18 concave 134x134 success=True cov=1.000 t=1756s steps=1462 reason=success repeat=5.46
+[sweep_gimbal] ep19 convex 134x134 success=True cov=1.000 t=1640s steps=1366 reason=success repeat=4.99
+[sweep_gimbal] ep20 concave 134x134 success=True cov=1.000 t=1302s steps=1084 reason=success repeat=6.34
+[sweep_gimbal] ep21 concave 134x134 success=True cov=1.000 t=1662s steps=1384 reason=success repeat=4.94
+[sweep_gimbal] ep22 concave 134x134 success=True cov=1.000 t=1684s steps=1402 reason=success repeat=6.07
+[sweep_gimbal] ep23 convex 134x134 success=True cov=1.000 t=1662s steps=1384 reason=success repeat=4.90
+[sweep_gimbal] ep24 concave 134x134 success=True cov=1.000 t=1764s steps=1469 reason=success repeat=5.80
+[sweep_gimbal] ep25 concave 134x134 success=True cov=1.000 t=1770s steps=1474 reason=success repeat=5.28
+[sweep_gimbal] ep26 concave 134x134 success=True cov=1.000 t=1950s steps=1624 reason=success repeat=6.12
+[sweep_gimbal] ep27 concave 134x134 success=True cov=1.000 t=1453s steps=1210 reason=success repeat=5.23
+[sweep_gimbal] ep28 convex 134x134 success=True cov=1.000 t=1571s steps=1308 reason=success repeat=6.08
+[sweep_gimbal] ep29 concave 134x134 success=True cov=1.000 t=1396s steps=1162 reason=success repeat=4.96
+{
+  "rl": {
+    "success_rate": 0.9333333333333333,
+    "mean_time_success": 2505.7445,
+    "median_time_all": 2443.3230000000003,
+    "median_coverage_all": 1.0,
+    "mean_repeat": 5.506584466666666,
+    "mean_turn": 177.98537666666664
+  },
+  "sweep_nadir": {
+    "success_rate": 1.0,
+    "mean_time_success": 9645.607733333334,
+    "median_time_all": 9646.389500000001,
+    "median_coverage_all": 1.0,
+    "mean_repeat": 2.143402266666667,
+    "mean_turn": 219.79930000000004
+  },
+  "sweep_gimbal": {
+    "success_rate": 1.0,
+    "mean_time_success": 1645.9176,
+    "median_time_all": 1672.809,
+    "median_coverage_all": 1.0,
+    "mean_repeat": 5.466398033333333,
+    "mean_turn": 44.947179999999996
+  }
+}

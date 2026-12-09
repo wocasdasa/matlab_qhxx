@@ -38,6 +38,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--gif-fps", type=int, default=12)
     p.add_argument("--gif-max-frames", type=int, default=240)
     p.add_argument("--visual-episodes", type=int, default=10)
+    p.add_argument("--stochastic", action="store_true",
+                   help="RL 动作按分布采样而非 argmax（两种口径分别报告）")
     return p.parse_args(argv)
 
 
@@ -90,11 +92,14 @@ def run_rl_episode(
 
 def _run_policy(
     env: CoverageEnv, model: MaskablePPO, kind: str, reset_seed: int,
-    on_step: StepCallback | None = None,
+    on_step: StepCallback | None = None, deterministic: bool = True,
 ) -> dict:
     if kind == "rl":
         validate_model_action_space(model, env)
-        return run_rl_episode(env, model, reset_seed=reset_seed, on_step=on_step)
+        return run_rl_episode(
+            env, model, deterministic=deterministic,
+            reset_seed=reset_seed, on_step=on_step,
+        )
     policy = SweepPolicy(env, sweep_gimbal=kind == "sweep_gimbal")
     info, _ = run_scripted_episode(
         env, policy, reset_seed=reset_seed, on_step=on_step
@@ -116,17 +121,31 @@ def _make_policy_env(
 def render_policy_gif(
     cfg: EnvConfig, stage: int, reset_seed: int, model: MaskablePPO,
     kind: str, path: str | Path, max_frames: int = 240, fps: int = 12,
+    deterministic: bool = True,
 ) -> tuple[dict, CoverageEnv]:
     """先测步数，再以同 seed 重跑渲染；两遍最终指标必须逐位一致。"""
+    import torch
+
     from coverage_rl.animation import CoverageGifWriter
 
+    def _seed_sampling() -> None:
+        if not deterministic:
+            torch.manual_seed(7919 + reset_seed)  # 采样模式：两遍用同一动作序列
+
+    _seed_sampling()
     first_env = _make_policy_env(cfg, stage, reset_seed, kind)
-    first_info = _run_policy(first_env, model, kind, reset_seed)
+    first_info = _run_policy(
+        first_env, model, kind, reset_seed, deterministic=deterministic,
+    )
     stride = max(1, math.ceil(first_info["steps"] / max_frames))
 
     env = _make_policy_env(cfg, stage, reset_seed, kind)
+    _seed_sampling()
     with CoverageGifWriter(env, path, stride=stride, fps=fps) as writer:
-        info = _run_policy(env, model, kind, reset_seed, on_step=lambda _: writer.capture())
+        info = _run_policy(
+            env, model, kind, reset_seed,
+            on_step=lambda _: writer.capture(), deterministic=deterministic,
+        )
     for key in ("coverage_fraction", "time", "steps", "termination_reason"):
         if first_info[key] != info[key]:
             raise RuntimeError(f"GIF 重跑改变了 {key}：{first_info[key]} != {info[key]}")
@@ -183,6 +202,7 @@ def main() -> None:
         policies["sweep_gimbal"] = "sweep"
 
     rows = []
+    deterministic = not args.stochastic
     for name, kind in policies.items():
         policy_kind = "rl" if kind is None else name
         for episode in range(args.episodes):
@@ -195,10 +215,14 @@ def main() -> None:
                     cfg, stage, reset_seed, model, policy_kind,
                     out_dir / f"{name}_ep{episode}.gif",
                     max_frames=args.gif_max_frames, fps=args.gif_fps,
+                    deterministic=deterministic,
                 )
             else:
                 env = _make_policy_env(cfg, stage, reset_seed, policy_kind)
-                info = _run_policy(env, model, policy_kind, reset_seed)
+                info = _run_policy(
+                    env, model, policy_kind, reset_seed,
+                    deterministic=deterministic,
+                )
             traj = env.traj
             rows.append(_metric_row(name, episode, env, info))
             if visualize:

@@ -1,0 +1,10 @@
+{
+  "rl": {
+    "success_rate": 0.0,
+    "mean_time_success": null,
+    "median_time_all": 121.984,
+    "median_coverage_all": 0.048674,
+    "mean_repeat": 0.254709,
+    "mean_turn": 3.9440000000000004
+  }
+}

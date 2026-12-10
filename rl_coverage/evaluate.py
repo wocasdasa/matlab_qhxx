@@ -40,6 +40,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--visual-episodes", type=int, default=10)
     p.add_argument("--stochastic", action="store_true",
                    help="RL 动作按分布采样而非 argmax（两种口径分别报告）")
+    p.add_argument("--dump-traj", action="store_true",
+                   help="每回合逐步轨迹落盘 traj_<policy>_ep<N>.jsonl（t/cov/pitch/yaw/new/rejected）")
     return p.parse_args(argv)
 
 
@@ -224,6 +226,12 @@ def main() -> None:
                     deterministic=deterministic,
                 )
             traj = env.traj
+            if args.dump_traj:
+                import json as _json
+
+                with open(out_dir / f"traj_{name}_ep{episode}.jsonl", "w", encoding="utf-8") as tf:
+                    for rec in traj:
+                        tf.write(_json.dumps(rec) + "\n")
             rows.append(_metric_row(name, episode, env, info))
             if visualize:
                 plot_episode(

@@ -80,7 +80,9 @@ class EnvConfig:
     psi_max_deg: float = 90.0        # 方位上限（相对机头）
     camera_recovery_s: float = 0.7   # 相机恢复时间 (s)，加在云台转动时间之后
     gimbal_angle_res_deg: float = 1.0  # 物理最小转角，决定 delta 的第二项
-    gimbal_grid: str = "coarse"      # coarse=9°/30°；fine=3°/5°
+    gimbal_grid: str = "coarse"      # coarse=9°/30°；fine=按下面两个步长（默认 3°/5°=旧细档）
+    fine_pitch_step_deg: float = 3.0  # fine 网格俯仰步长；默认 3° 复现旧细档（16 档），旧模型可复评
+    fine_yaw_step_deg: float = 5.0    # fine 网格方位步长；默认 5° 复现旧细档（37 档）
     # 相机（DJI P1 配 DL 50mm 的视场）
     alpha_short_deg: float = 13.5    # 短边视场半角
     alpha_long_deg: float = 19.75    # 长边视场半角
@@ -113,6 +115,10 @@ class EnvConfig:
     # 基线用：固定步长 / 锁定云台
     fixed_step_time: Optional[float] = None  # 给定则步长 = V × 该时间，云台视为已转到位
     lock_gimbal: bool = False               # True 时云台锁定竖直向下
+    # r3 速度与快门开关（默认关 = 旧行为，保证旧模型可复评）
+    w_time: float = 0.0           # 按秒计费：每步 -w_time × Δt_sim；>0 时替代 w_step
+    enforce_settle: bool = False  # True: 未等相机稳定（转动+恢复）的拍照动作被 mask
+    obs_feedback: bool = False    # True: 观测追加 last_new/last_rejected 两维标量
 
     @staticmethod
     def _angles_with_endpoint(lo: float, hi: float, step: float) -> np.ndarray:
@@ -123,12 +129,12 @@ class EnvConfig:
 
     def pitch_angles_deg(self) -> np.ndarray:
         if self.gimbal_grid == "fine":
-            return self._angles_with_endpoint(0.0, self.theta_max_deg, 3.0)
+            return self._angles_with_endpoint(0.0, self.theta_max_deg, self.fine_pitch_step_deg)
         return np.linspace(0.0, self.theta_max_deg, 6)
 
     def yaw_angles_deg(self) -> np.ndarray:
         if self.gimbal_grid == "fine":
-            return self._angles_with_endpoint(-self.psi_max_deg, self.psi_max_deg, 5.0)
+            return self._angles_with_endpoint(-self.psi_max_deg, self.psi_max_deg, self.fine_yaw_step_deg)
         return np.linspace(-self.psi_max_deg, self.psi_max_deg, 7)
 
     @property
@@ -149,6 +155,8 @@ class CoverageEnv(gym.Env):
         c = self.cfg
         if c.gimbal_grid not in {"coarse", "fine"}:
             raise ValueError(f"gimbal_grid 必须是 coarse 或 fine，收到 {c.gimbal_grid!r}")
+        if c.fine_pitch_step_deg <= 0.0 or c.fine_yaw_step_deg <= 0.0:
+            raise ValueError("fine 网格步长必须为正数")
         if c.gsd_nadir_m <= 0.0:
             raise ValueError("gsd_nadir_m 必须为正数")
         if c.max_gsd_m < c.gsd_nadir_m:
@@ -181,7 +189,7 @@ class CoverageEnv(gym.Env):
 
         n_loc = 2 * c.n_local * c.n_local
         n_glob = 2 * c.n_global * c.n_global
-        self.n_scalar = 12
+        self.n_scalar = 14 if c.obs_feedback else 12  # obs_feedback: +last_new/last_rejected
         self.obs_dim = n_loc + n_glob + self.n_scalar
         self.observation_space = spaces.Box(low=-1.0, high=1.0, shape=(self.obs_dim,), dtype=np.float32)
 
@@ -311,6 +319,8 @@ class CoverageEnv(gym.Env):
         self.outside_region_count = 0
         self.nfz_valid_count = 0
         self.outside_required_count = 0
+        self.last_new_cells = 0
+        self.last_rejected_cells = 0
         self.termination_reason = "running"
         self.traj: List[Dict] = []
         self._record(new_cells=0, repeat=0, reward=0.0, done=False)
@@ -346,6 +356,8 @@ class CoverageEnv(gym.Env):
         self.traj.append(dict(
             x=float(self.pos[0]), y=float(self.pos[1]), heading=float(self.heading),
             pitch=float(self.pitch), yaw=float(self.yaw), t=float(self.t),
+            cov=float(self.cover_count / max(self.n_required, 1)),
+            rejected=int(self.last_rejected_cells),
             new_cells=int(new_cells), repeat=int(repeat), reward=float(reward), done=bool(done),
         ))
 
@@ -389,6 +401,11 @@ class CoverageEnv(gym.Env):
         dist = np.maximum(self.delta, self.dist_fracs[:, None, None, None] * cone[None, None])
         dist = np.where(cone[None, None] < self.delta, cone[None, None], dist)
         valid = dist <= self.upper_step + 1e-9
+
+        if c.enforce_settle and not c.lock_gimbal and c.fixed_step_time is None:
+            # 快门必须等稳定：rho < V×(转动+恢复) 的拍照动作屏蔽，杜绝途中/恢复期内成像
+            settle = c.V * dt_total  # (n_pitch, n_yaw)；恒有 settle <= cone，故每角度组合至少留 dist=1.0
+            valid = valid & (dist >= settle[None, None, :, :] - 1e-9)
 
         # 横向档：半锥角的比例，半锥角 = rho / R_min
         phi = self.lat_fracs[None, :, None, None] * (dist / self.cfg.R_min)
@@ -478,6 +495,8 @@ class CoverageEnv(gym.Env):
         new = int((sel & (sub == 0)).sum())
         rep = int((sel & (sub > 0)).sum())
         sub[sel] += 1
+        self.last_new_cells = new                            # obs_feedback：本帧新有效覆盖
+        self.last_rejected_cells = int((raw & ~valid).sum())  # obs_feedback：本帧 GSD 作废
         return new, rep
 
     def step(self, action):
@@ -487,7 +506,8 @@ class CoverageEnv(gym.Env):
         mask = self.action_masks()
         if not mask[self._mask_index(a)]:
             # 被屏蔽的动作：按"原地直飞最小步"处理并扣分，避免环境卡死
-            a = np.array([0, (c.n_lat - 1) // 2, 0, (c.n_yaw - 1) // 2])
+            dist0 = c.n_dist - 1 if c.enforce_settle else 0  # enforce_settle 下退路也须满足稳定约束
+            a = np.array([dist0, (c.n_lat - 1) // 2, 0, (c.n_yaw - 1) // 2])
             penalty_invalid = -c.penalty_fail / 2.0  # 正数罚额：penalty_fail=-20 时罚 10 分（奖励中做减法）
         else:
             penalty_invalid = 0.0
@@ -551,11 +571,12 @@ class CoverageEnv(gym.Env):
                 d_new = math.sqrt(float(np.min((gx - new_pos[0]) ** 2 + (gy - new_pos[1]) ** 2)))
                 approach = c.w_approach * (d_old - d_new) / self.d
 
+        step_cost = c.w_time * t_arrival if c.w_time > 0.0 else c.w_step  # 按秒计费（替代按步）
         reward = c.w_new * new_cells / max(self.n_required, 1) \
             + approach \
             - c.w_repeat * repeat / max(self.n_required, 1) \
             - c.w_turn * abs(phi) / math.pi \
-            - c.w_step - penalty_invalid
+            - step_cost - penalty_invalid
 
         frac_cov = self.cover_count / max(self.n_required, 1)
         terminated = bool(frac_cov >= self.episode_cov_target)
@@ -652,5 +673,11 @@ class CoverageEnv(gym.Env):
             guide_y,
             guide_dist,
         ], dtype=np.float32)
+        if self.cfg.obs_feedback:
+            # 每帧拍照回执：新有效覆盖 / GSD 作废（按最大足迹格数 ~128 归一）
+            scalars = np.concatenate([scalars, np.array([
+                self.last_new_cells / 128.0,
+                self.last_rejected_cells / 128.0,
+            ], dtype=np.float32)])
         obs = np.concatenate([self._local_map().ravel(), self._global_map().ravel(), scalars])
         return np.clip(obs, -1.0, 1.0).astype(np.float32)

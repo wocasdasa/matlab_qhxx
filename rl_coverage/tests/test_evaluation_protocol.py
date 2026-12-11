@@ -41,7 +41,7 @@ def test_train_cli_exposes_grid_and_throughput_controls() -> None:
     assert args.batch_size == 1024
     assert args.vec_env == "subproc"
     assert args.timesteps == 5_000_000
-    assert EnvConfig(gimbal_grid=args.gimbal_grid).n_pitch == 16
+    assert EnvConfig(gimbal_grid=args.gimbal_grid).n_pitch == 10
 
 
 def test_evaluate_reads_model_grid_and_allows_explicit_override(tmp_path) -> None:
@@ -51,9 +51,26 @@ def test_evaluate_reads_model_grid_and_allows_explicit_override(tmp_path) -> Non
     cfg = evaluate.resolve_eval_config(evaluate.parse_args(["--model", str(model)]))
     assert cfg.gimbal_grid == "fine"
     assert cfg.coverage_target == 1.0
+    # 旧配置没有细档步长字段：那时 fine 档固定 3°/5°，必须按旧值还原，否则旧模型动作空间对不上
+    assert cfg.n_pitch == 16 and cfg.n_yaw == 37
+    assert cfg.n_actions == 31968
 
     args = evaluate.parse_args(["--model", str(model), "--gimbal-grid", "coarse"])
     assert evaluate.resolve_eval_config(args).gimbal_grid == "coarse"
+
+
+def test_evaluate_reads_new_fine_steps_from_config(tmp_path) -> None:
+    """新训练会把细档步长写进 config.json，复评时按写入值还原（5°/15°=7020）。"""
+    model = tmp_path / "model_final.zip"
+    (tmp_path / "config.json").write_text(
+        json.dumps({"gimbal_grid": "fine", "fine_pitch_step_deg": 5.0, "fine_yaw_step_deg": 15.0}),
+        encoding="utf-8",
+    )
+
+    cfg = evaluate.resolve_eval_config(evaluate.parse_args(["--model", str(model)]))
+
+    assert cfg.n_pitch == 10 and cfg.n_yaw == 13
+    assert cfg.n_actions == 7020
 
 
 def test_evaluate_checkpoint_reads_run_root_config(tmp_path) -> None:
@@ -161,7 +178,7 @@ def test_episode_stage_is_frozen_until_next_reset() -> None:
     assert old_info["region_cells"] == (24, 24)
     _, new_info = env.reset(seed=1000)
     assert new_info["stage"] == 1
-    assert new_info["region_cells"] == (32, 32)
+    assert new_info["region_cells"] == (40, 40)
 
 
 @pytest.mark.parametrize("vec_cls", [DummyVecEnv, SubprocVecEnv])

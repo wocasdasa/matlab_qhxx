@@ -14,6 +14,7 @@ from typing import Sequence
 import numpy as np
 from PIL import Image
 
+from coverage_rl.env import EnvConfig
 from coverage_rl.statistics import paired_mean_bootstrap_ci, success_wilson_ci
 
 POLICIES = ("rl", "sweep_nadir", "sweep_gimbal")
@@ -139,12 +140,18 @@ def training_diagnostics(directory: Path) -> dict[str, object]:
     for key, pattern in patterns.items():
         matches = re.findall(pattern, log)
         values[key] = float(matches[-1]) if matches else None
+    # 动作数按该次运行自己的配置计算：旧细档 3°/5°=31968，新细档 5°/15°=7020
+    try:
+        n_actions = EnvConfig.from_saved_config(config).n_actions
+    except TypeError:
+        n_actions = None
     return {
         "actual_timesteps": config["actual_timesteps"],
         "final_stage": config["final_stage"],
         "n_envs": config["n_envs"],
         "batch_size": config["batch_size"],
         "vec_env": config["vec_env"],
+        "n_actions": n_actions,
         **values,
     }
 
@@ -180,7 +187,7 @@ def build_report(comparison: dict[str, object], training: dict[str, object], gif
     ]
     for arm in ("coarse", "fine"):
         item = training[arm]
-        actions = 2268 if arm == "coarse" else 31968
+        actions = item["n_actions"]
         lines.append(
             f"| {arm} | {actions} | {item['actual_timesteps']} | {item['final_stage']} | "
             f"{item['fps']} | {item['policy_entropy']} | "

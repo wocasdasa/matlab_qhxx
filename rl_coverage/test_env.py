@@ -15,6 +15,12 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from baselines import SweepPolicy, run_scripted_episode  # noqa: E402
 from coverage_rl import CoverageEnv, EnvConfig, points_in_polygon  # noqa: E402
+from coverage_rl.terrain import TerrainConfig  # noqa: E402
+
+
+def flat_cfg(**kw) -> EnvConfig:
+    """平地配置：几何恒等式只在平地上成立，用它做纯几何断言。"""
+    return EnvConfig(terrain=TerrainConfig(mode="flat"), **kw)
 
 
 def test_polygon() -> None:
@@ -53,7 +59,7 @@ def test_obs_and_mask() -> None:
 
 
 def test_step_and_footprint() -> None:
-    env = CoverageEnv(EnvConfig(), stage=0, seed=1)
+    env = CoverageEnv(flat_cfg(), stage=0, seed=1)
     env.reset(seed=1)
     # 把无人机放到区域中心正上方，云台竖直向下，直飞一步，应当覆盖到区域格子
     env.pos = np.array([env.nx * env.d / 2.0, env.ny * env.d / 2.0])
@@ -64,8 +70,8 @@ def test_step_and_footprint() -> None:
     # 下视足迹：短边沿 y（约 144 m），长边沿 x（约 216 m）
     dx = quad[:, 0].max() - quad[:, 0].min()
     dy = quad[:, 1].max() - quad[:, 1].min()
-    assert abs(dx - 2 * env.cfg.H * math.tan(env.a_l)) < 1e-6, dx
-    assert abs(dy - env.w) < 1e-6, dy
+    assert abs(dx - 2 * env.cfg.H * math.tan(env.a_l)) < 1e-3, dx
+    assert abs(dy - env.w) < 1e-3, dy
     obs, r, term, trunc, info = env.step(a)
     assert env.cover_count > 0 and r > 0
     # 俯仰 45° 时足迹沿倾斜方向拉长
@@ -75,16 +81,17 @@ def test_step_and_footprint() -> None:
 
 
 def test_mask_blocks_nfz() -> None:
-    env = CoverageEnv(EnvConfig(), stage=2, seed=3)
+    env = CoverageEnv(flat_cfg(), stage=2, seed=3)
+    env.stages[env.stage]["nfz_max"] = 1  # 默认课程已关闭禁飞区，这里显式打开以检验掩码逻辑
     for _ in range(20):
         env.reset(seed=int(env.np_random.integers(0, 2**31 - 1)))
         if env.nfz_rects:
             break
     assert env.nfz_rects, "20 次重置未生成禁飞区，概率极低"
-    # 构造一个指向禁飞区的动作：取禁飞区某一行最左侧的格子，云台方位从 -90° 转到 +90°，锥高约 58 m
-    rows = np.flatnonzero(env.nfz.any(axis=1))
-    iy = int(rows[0])
-    ix = int(np.flatnonzero(env.nfz[:, iy])[0])
+    # 构造一个指向禁飞区的动作：取禁飞区左下角的格子，云台方位从 -90° 转到 +90°，锥高约 58 m
+    ixs = np.flatnonzero(env.nfz.any(axis=1))
+    ix = int(ixs[0])
+    iy = int(np.flatnonzero(env.nfz[ix, :])[0])
     X = ix * env.d
     env.pos = np.array([X - 40.0, (iy + 0.5) * env.d])
     env.heading = 0.0

@@ -6,6 +6,13 @@ import numpy as np
 import pytest
 
 from coverage_rl import CoverageEnv, EnvConfig
+from coverage_rl.terrain import TerrainConfig
+
+
+def flat_env(stage: int = 0, seed: int = 0, **kw) -> CoverageEnv:
+    """几何恒等式（足迹尺寸、GSD 边界、格数）只在平地上严格成立，
+    这些断言统一用 flat 地形，避免 DEM 起伏干扰。"""
+    return CoverageEnv(EnvConfig(terrain=TerrainConfig(mode="flat"), **kw), stage=stage, seed=seed)
 
 
 def test_coarse_grid_keeps_original_2268_actions() -> None:
@@ -19,15 +26,16 @@ def test_coarse_grid_keeps_original_2268_actions() -> None:
     assert env.action_space.n == 2268
 
 
-def test_fine_grid_uses_3_and_5_degree_steps() -> None:
+def test_fine_grid_uses_5_and_15_degree_steps() -> None:
+    """fine 档默认步长 5°/15°，由冗余度与可达性实验确定（见 env.py 注释）。"""
     cfg = EnvConfig(gimbal_grid="fine")
     env = CoverageEnv(cfg, stage=0, seed=0)
 
-    assert cfg.n_pitch == 16
-    assert cfg.n_yaw == 37
-    assert np.allclose(np.diff(cfg.pitch_angles_deg()), 3.0)
-    assert np.allclose(np.diff(cfg.yaw_angles_deg()), 5.0)
-    assert env.action_space.n == 6 * 9 * 16 * 37 == 31968
+    assert cfg.n_pitch == 10
+    assert cfg.n_yaw == 13
+    assert np.allclose(np.diff(cfg.pitch_angles_deg()), 5.0)
+    assert np.allclose(np.diff(cfg.yaw_angles_deg()), 15.0)
+    assert env.action_space.n == 6 * 9 * 10 * 13 == 7020
 
 
 def test_fine_grid_never_exceeds_non_multiple_limits() -> None:
@@ -37,8 +45,8 @@ def test_fine_grid_never_exceeds_non_multiple_limits() -> None:
 
     assert pitch[0] == 0.0 and pitch[-1] == 44.0
     assert yaw[0] == -88.0 and yaw[-1] == 88.0
-    assert np.all(np.diff(pitch) > 0) and np.all(np.diff(pitch) <= 3.0)
-    assert np.all(np.diff(yaw) > 0) and np.all(np.diff(yaw) <= 5.0)
+    assert np.all(np.diff(pitch) > 0) and np.all(np.diff(pitch) <= 5.0)
+    assert np.all(np.diff(yaw) > 0) and np.all(np.diff(yaw) <= 15.0)
 
 
 def test_invalid_gsd_or_grid_configuration_fails_fast() -> None:
@@ -49,7 +57,7 @@ def test_invalid_gsd_or_grid_configuration_fails_fast() -> None:
 
 
 def test_nadir_footprint_is_entirely_gsd_valid() -> None:
-    env = CoverageEnv(EnvConfig(), stage=0, seed=0)
+    env = flat_env(stage=0, seed=0)
     x = y = 360.0
     quad = env._footprint(x, y, 0.0, 0.0, 0.0)
 
@@ -60,7 +68,7 @@ def test_nadir_footprint_is_entirely_gsd_valid() -> None:
 
 
 def test_oblique_footprint_rejects_only_cells_beyond_gsd_limit() -> None:
-    env = CoverageEnv(EnvConfig(), stage=4, seed=0)
+    env = flat_env(stage=4, seed=0)
     x = y = 500.0
     quad = env._footprint(x, y, 0.0, env.theta_max, 0.0)
 
@@ -79,7 +87,7 @@ def test_oblique_footprint_rejects_only_cells_beyond_gsd_limit() -> None:
 def test_gsd_threshold_is_inclusive() -> None:
     slant_sq = 15.0**2 + 15.0**2 + 300.0**2
     max_gsd = 0.0264 * slant_sq / 300.0**2
-    env = CoverageEnv(EnvConfig(max_gsd_m=max_gsd), stage=0, seed=0)
+    env = flat_env(stage=0, seed=0, max_gsd_m=max_gsd)
     quad = np.array([[0.0, 0.0], [30.0, 0.0], [30.0, 30.0], [0.0, 30.0]])
 
     _, _, raw, valid = env.observation_masks(quad, 0.0, 0.0)
@@ -89,7 +97,7 @@ def test_gsd_threshold_is_inclusive() -> None:
 
 
 def test_valid_nfz_and_outside_cells_count_but_never_cover() -> None:
-    env = CoverageEnv(EnvConfig(), stage=0, seed=0)
+    env = flat_env(stage=0, seed=0)
     env.in_region[:] = False
     env.nfz[:] = False
     env.required[:] = False
@@ -120,7 +128,7 @@ def test_valid_nfz_and_outside_cells_count_but_never_cover() -> None:
 
 
 def test_outside_and_nfz_overlap_counts_once_in_outside_valid_rate() -> None:
-    env = CoverageEnv(EnvConfig(), stage=0, seed=0)
+    env = flat_env(stage=0, seed=0)
     env.in_region[:] = False
     env.required[:] = False
     env.nfz[:] = False
@@ -138,12 +146,12 @@ def test_outside_and_nfz_overlap_counts_once_in_outside_valid_rate() -> None:
 
 
 def test_success_requires_100_percent_and_reports_success_reason() -> None:
-    partial = CoverageEnv(EnvConfig(), stage=0, seed=1)
+    partial = flat_env(stage=len(CoverageEnv.default_stages()) - 1, seed=1)
     partial.cover_count = 98
     partial.n_required = 100
     assert not partial._info()["is_success"]
 
-    cfg = EnvConfig()
+    cfg = EnvConfig(terrain=TerrainConfig(mode="flat"))
     env = CoverageEnv(cfg, stage=0, seed=1)
     probe = CoverageEnv(cfg, stage=0, seed=1)
     for item in (env, probe):

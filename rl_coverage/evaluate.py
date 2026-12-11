@@ -9,7 +9,6 @@ import hashlib
 import json
 import math
 import sys
-from dataclasses import fields
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -19,6 +18,7 @@ from sb3_contrib import MaskablePPO
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from baselines import SweepPolicy, run_scripted_episode  # noqa: E402
 from coverage_rl import CoverageEnv, EnvConfig  # noqa: E402
+from coverage_rl.benchmarks import compare_hash  # noqa: E402
 from coverage_rl.plotting import plot_episode  # noqa: E402
 
 StepCallback = Callable[[CoverageEnv], None]
@@ -55,8 +55,7 @@ def resolve_eval_config(args: argparse.Namespace) -> EnvConfig:
     config_path = next((path for path in candidates if path.exists()), None)
     if config_path is not None:
         saved = json.loads(config_path.read_text(encoding="utf-8"))
-        known = {field.name for field in fields(EnvConfig)}
-        values = {key: value for key, value in saved.items() if key in known}
+        values = vars(EnvConfig.from_saved_config(saved))
     if args.gimbal_grid is not None:
         values["gimbal_grid"] = args.gimbal_grid
     return EnvConfig(**values)
@@ -79,16 +78,20 @@ def run_rl_episode(
     on_step: StepCallback | None = None,
 ) -> dict:
     obs, info = env.reset(seed=reset_seed)
+    reward_total = 0.0
     if on_step is not None:
         on_step(env)
     for _ in range(50_000):
         mask = env.action_masks()
         action, _ = model.predict(obs, action_masks=mask, deterministic=deterministic)
-        obs, _, terminated, truncated, info = env.step(action)
+        obs, reward, terminated, truncated, info = env.step(action)
+        reward_total += float(reward)
         if on_step is not None:
             on_step(env)
         if terminated or truncated:
             break
+    info = dict(info)
+    info["reward_total"] = reward_total
     return info
 
 
@@ -174,6 +177,9 @@ def _metric_row(name: str, episode: int, env: CoverageEnv, info: dict) -> dict:
         region_hash=region_hash(env),
         success=int(info["is_success"]),
         coverage=round(info["coverage_fraction"], 6),
+        reward_total=(
+            round(info["reward_total"], 4) if "reward_total" in info else ""
+        ),
         time_s=round(info["time"], 3),
         steps=info["steps"],
         termination_reason=info["termination_reason"],
@@ -245,6 +251,13 @@ def main() -> None:
                 f"reason={info['termination_reason']} repeat={info['repeat_rate']:.2f}",
                 flush=True,
             )
+            if name == "rl":
+                baseline_line = compare_hash(
+                    stage, rows[-1]["region_hash"], info["reward_total"],
+                    info["coverage_fraction"], info["is_success"], cfg.gimbal_grid,
+                )
+                if baseline_line:
+                    print(f"  {baseline_line}", flush=True)
 
     with open(out_dir / "metrics.csv", "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0].keys()))

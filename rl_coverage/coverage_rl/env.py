@@ -7,19 +7,51 @@
 - 动作：在锥内按最小分辨率 delta 选下一个航路点（观测位置），并给出云台目标角。
 - 成像：只在航路点成像。若航路点早于云台转到位，按到达时刻已转到的角度成像
   （相当于在转动途中观测）；下一个决策从实际到达的云台角出发。
-- 覆盖记账：足迹为相机视场四角射线与地面求交得到的凸四边形（梯形），
-  格子中心落入四边形即记为覆盖一次。
+
+三维地形（DEM）：
+- 地面是高度场 h(x,y)，无人机按 AGL（离地高度 H）飞行，即 z = h(x,y) + H；
+  这样地形不会造成撞地，它的作用全部落在成像侧——斜距、GSD 与通视。
+- 视场按角度判定：对每个格子中心，把「相机->格心」的三维方向换算到相机坐标系，
+  落在 |沿迹角| <= alpha_long 且 |横迹角| <= alpha_short 的才在视场内。
+  平地时它退化成原来的梯形投影，有地形时自动包含坡面压缩/拉伸。
+- 通视：相机与格心之间按地形采样，只要中间有地形高于视线，该格就不可见（被山脊遮挡）。
+
+奖励（刻意精简，只有 4 项，详见 step()）：
+    r = w_cov * 新增有效覆盖格 / n_required      # 进度：全程累计 +w_cov
+      - w_time * (本步耗时 / T_ref)              # 代价：每飞满一个基准扫描时间扣 w_time 分
+      + Φ(s') - Φ(s)                             # 终点奖的逐步发放部分，见下
+      + 达标那一步 bonus_completion × (1 - t/T_max)  # 完成奖：只在覆盖达标时给一次
+      + 出界时 penalty_oob - w_time * (T_max - t) / T_ref   # 约束：越过允许活动范围
+
+终点奖 bonus_success 拆成两部分：
+- bonus_success - bonus_completion：以势函数形式逐步发放，
+  Φ(s) = (bonus_success - bonus_completion) × 覆盖达标度 × (1 - t/T_max)，覆盖达标度 = min(1, 覆盖率/门槛)。
+  成功结束时，全程塑形项之和恰好等于 (bonus_success - bonus_completion) × (1 - t/T_max)，
+  每拍到一个新格子都能拿到一小笔，价值函数不必在最后一格上跳变几十倍步奖励。
+- bonus_completion：覆盖达标那一步一次性发放，按剩余时间比例折减；超时或出界拿不到。
+  没有这一笔时，最后一个格子只值"覆盖 + 塑形"约 0.02 分，不够抵消几秒钟的绕路，
+  理性的做法是放着零散格子不拍；留这一笔是为了让"全部覆盖完"本身有分量。
+
+出界：势清零（Φ=0），已累计的终点奖被收回；另外把"剩余时间本来要付的时间代价"一次性计清，
+所以出界结束的总回报永远比"继续飞到超时"低至少 |penalty_oob|，不存在"提前出界止损"的激励。
+注意：塑形项取 Φ(s') − Φ(s) 而不是 γ·Φ(s') − Φ(s)。后者在折扣回报下严格不改变最优策略，
+但未折扣的回合总回报里会多出一笔 (1−γ)·Φ/步 的费用，上千步的回合累计几百分，评估口径会被步数主导。
+前者在折扣回报下会把覆盖往前提，方向与时间代价一致，对"尽早覆盖完"的目标没有冲突。
+默认 w_cov=100、w_time=40：一个基准扫描时间的航程等价于 40% 的覆盖总奖励；一个格子约值
+(T_ref/w_time) 秒的飞行（最终阶段约 3.6 秒），既让"少绕路"有实际收益，又不会让"完成覆盖"变成亏本买卖。
 """
 
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from typing import Dict, List, Optional, Tuple
 
 import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
+
+from .terrain import Terrain, TerrainConfig, build_terrain
 
 DEG = math.pi / 180.0
 
@@ -73,6 +105,13 @@ class EnvConfig:
     V: float = 19.4                  # 空速 (m/s)，CW-25E 巡航
     R_min: float = 150.0             # 最小转弯半径 (m)
     H: float = 300.0                 # 离地高度 (m)
+    # 地形
+    terrain: TerrainConfig = field(default_factory=TerrainConfig)
+    obs_terrain: bool = True          # 局部图增加地形相对高度通道
+    slope_gsd: bool = True             # True: GSD 按局部坡面入射角折算（三维起伏真正参与判定）
+    alt_mode: str = "asl"              # asl=等气压高度（真实固定翼的飞法，起伏直接改变离地高度）
+    min_agl_frac: float = 0.5          # asl 模式下相对区域平均地面的最小离地高度比例（防撞地）
+    los_samples: int = 6             # 通视检查沿视线采样数（含端点）
     # 云台
     omega_pitch_deg: float = 60.0    # 俯仰轴角速度 (deg/s)
     omega_yaw_deg: float = 60.0      # 方位轴角速度 (deg/s)
@@ -80,14 +119,18 @@ class EnvConfig:
     psi_max_deg: float = 90.0        # 方位上限（相对机头）
     camera_recovery_s: float = 0.7   # 相机恢复时间 (s)，加在云台转动时间之后
     gimbal_angle_res_deg: float = 1.0  # 物理最小转角，决定 delta 的第二项
-    gimbal_grid: str = "coarse"      # coarse=9°/30°；fine=按下面两个步长（默认 3°/5°=旧细档）
-    fine_pitch_step_deg: float = 3.0  # fine 网格俯仰步长；默认 3° 复现旧细档（16 档），旧模型可复评
-    fine_yaw_step_deg: float = 5.0    # fine 网格方位步长；默认 5° 复现旧细档（37 档）
+    gimbal_grid: str = "coarse"      # coarse=9°/30°；fine=按下面两个步长
+    # fine 档步长由实验确定（experiment_gimbal_reach.py，以 1°×1° 网格为参照）：
+    #   方位步长只影响可达集：yaw 5°→15° 时可达集 99.92%→99.45%，单足迹最大覆盖格基本不变
+    #   俯仰步长只影响单足迹最大覆盖格：pitch 3°→5° 时比参照少 3.0%→4.6%，可达集基本不变
+    #   分档数：10 × 13 = 130 个姿态，落在文献建议的"每维 7~15 档"区间内
+    fine_pitch_step_deg: float = 5.0  # fine 网格俯仰步长；10 档（0,5,...,45）
+    fine_yaw_step_deg: float = 15.0   # fine 网格方位步长；13 档（-90,-75,...,90）
     # 相机（DJI P1 配 DL 50mm 的视场）
     alpha_short_deg: float = 13.5    # 短边视场半角
     alpha_long_deg: float = 19.75    # 长边视场半角
     gsd_nadir_m: float = 0.0264      # H=300 m、像元 4.4 μm、50 mm 焦距
-    max_gsd_m: float = 0.10          # 超过此径向 GSD 的几何足迹不计有效覆盖
+    max_gsd_m: float = 0.10          # 超过此径向 GSD 的格子不计有效覆盖
     overlap_along: float = 0.3       # 沿航迹重叠率
     overlap_cross: float = 0.3        # 横向重叠率（基线扫描间距用）
     # 动作分档
@@ -102,23 +145,17 @@ class EnvConfig:
     coverage_target: float = 1.0      # 最终阶段：100% required 格子有效覆盖才成功
     cov_target_start: float = 0.8     # stage0 的覆盖门槛，随课程线性升到 coverage_target
     time_limit_factor: float = 3.0    # 时间上限 = 往返扫描估算时间 × 该系数
-    # 奖励权重
-    w_new: float = 100.0              # 全部覆盖累计 +100
-    w_approach: float = 1.0           # 向最近未覆盖格逼近的距离塑形（势函数型，每格 +1）
-    w_turn: float = 1.0               # 每步 |phi|/pi 的扣分
-    w_repeat: float = 20.0            # 重复覆盖比例的扣分
-    w_step: float = 0.02              # 每步固定扣分（时间代价）
-    bonus_success: float = 50.0
-    success_bonus_min_frac: float = 0.25  # 成功奖下限比例：拖到时限只拿 25%
-    penalty_fail: float = -20.0
-    penalty_oob: float = -5.0         # 出界专用扣分（低于超时罚，避免"躲界内转圈"局部最优）
+    # 奖励（只有这 4 项）
+    w_cov: float = 100.0              # 覆盖进度：全部 required 格覆盖完累计 +100
+    w_time: float = 40.0              # 时间代价：每飞满一个基准扫描时间 T_ref 扣 w_time 分
+    bonus_success: float = 50.0       # 终点奖总额：逐步发放部分 + 完成奖，均按剩余时间线性折减
+    bonus_completion: float = 15.0    # 终点奖中覆盖达标那一步一次性发放的部分（未达标拿不到）
+    penalty_oob: float = -20.0       # 出界的固定扣分；此外还会计清剩余时间的时间代价
     # 基线用：固定步长 / 锁定云台
     fixed_step_time: Optional[float] = None  # 给定则步长 = V × 该时间，云台视为已转到位
     lock_gimbal: bool = False               # True 时云台锁定竖直向下
-    # r3 速度与快门开关（默认关 = 旧行为，保证旧模型可复评）
-    w_time: float = 0.0           # 按秒计费：每步 -w_time × Δt_sim；>0 时替代 w_step
-    enforce_settle: bool = False  # True: 未等相机稳定（转动+恢复）的拍照动作被 mask
-    obs_feedback: bool = False    # True: 观测追加 last_new/last_rejected 两维标量
+    enforce_settle: bool = False    # True: 未等相机稳定（转动+恢复）的拍照动作被 mask
+    obs_feedback: bool = False       # True: 观测追加 last_new/last_rejected 两维标量
 
     @staticmethod
     def _angles_with_endpoint(lo: float, hi: float, step: float) -> np.ndarray:
@@ -145,16 +182,44 @@ class EnvConfig:
     def n_yaw(self) -> int:
         return len(self.yaw_angles_deg())
 
+    @property
+    def n_actions(self) -> int:
+        return self.n_dist * self.n_lat * self.n_pitch * self.n_yaw
+
+    # 细档步长可配置之前，fine 档固定为 3°/5°（16×37 个姿态）
+    LEGACY_FINE_PITCH_STEP_DEG = 3.0
+    LEGACY_FINE_YAW_STEP_DEG = 5.0
+
+    @classmethod
+    def from_saved_config(cls, saved: dict) -> "EnvConfig":
+        """用训练目录里保存的 config.json 重建配置，保证旧模型能按原动作空间复评。
+
+        只接受 EnvConfig 的字段名，其余键（步数、日志统计等）忽略。
+        细档步长成为可配置项之前保存的配置里没有这两个键，那时 fine 档固定是 3°/5°，
+        所以这里按旧默认值补上，而不是按当前默认值（否则旧模型会对不上动作空间）。
+        """
+        known = {f.name for f in fields(cls)}
+        values = {key: value for key, value in saved.items() if key in known}
+        if values.get("gimbal_grid", "coarse") == "fine":
+            values.setdefault("fine_pitch_step_deg", cls.LEGACY_FINE_PITCH_STEP_DEG)
+            values.setdefault("fine_yaw_step_deg", cls.LEGACY_FINE_YAW_STEP_DEG)
+        return cls(**values)
+
 
 class CoverageEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, config: Optional[EnvConfig] = None, stage: int = 0, seed: Optional[int] = None):
         super().__init__()
-        self.cfg = config or EnvConfig()
+        cfg = config or EnvConfig()
+        if isinstance(cfg.terrain, dict):  # 从 config.json 反序列化
+            cfg.terrain = TerrainConfig(**cfg.terrain)
+        self.cfg = cfg
         c = self.cfg
         if c.gimbal_grid not in {"coarse", "fine"}:
             raise ValueError(f"gimbal_grid 必须是 coarse 或 fine，收到 {c.gimbal_grid!r}")
+        if c.alt_mode not in {"agl", "asl"}:
+            raise ValueError(f"alt_mode 必须是 agl 或 asl，收到 {c.alt_mode!r}")
         if c.fine_pitch_step_deg <= 0.0 or c.fine_yaw_step_deg <= 0.0:
             raise ValueError("fine 网格步长必须为正数")
         if c.gsd_nadir_m <= 0.0:
@@ -171,12 +236,23 @@ class CoverageEnv(gym.Env):
         self.psi_max = c.psi_max_deg * DEG
         self.a_s = c.alpha_short_deg * DEG
         self.a_l = c.alpha_long_deg * DEG
+        self.tan_s, self.tan_l = math.tan(self.a_s), math.tan(self.a_l)
         self.w = 2.0 * c.H * math.tan(self.a_s)             # 足迹短边（下视）
         self.L_track = self.w                                 # 沿航迹可用长度（保守取短边）
         self.upper_step = (1.0 - c.overlap_along) * self.L_track
         self.max_slant_range_sq = c.H**2 * (c.max_gsd_m / c.gsd_nadir_m)
         self.max_slant_range = math.sqrt(self.max_slant_range_sq)
-        self.max_ground_range = math.sqrt(self.max_slant_range_sq - c.H**2)
+        # 入射角判据的阈值：s/cos(i) <= H·(max_gsd/gsd_nadir)，平地上与 s² <= max_slant_range_sq 等价
+        self.max_slant_eff_sq = (c.H * c.max_gsd_m / c.gsd_nadir_m) ** 2
+
+        # 世界地形（所有回合共用；每回合的区域是它的随机子窗口）
+        self.terrain: Terrain = build_terrain(c.terrain)
+        self.terrain_offset = (0.0, 0.0)
+        self.h = np.zeros((1, 1), dtype=np.float32)
+        self.h_min = 0.0
+        self.h_max = 0.0
+        self.relief = 0.0
+        self.z_uav = c.H
 
         # 动作档位
         self.dist_fracs = np.linspace(0.5, 1.0, c.n_dist)
@@ -187,9 +263,10 @@ class CoverageEnv(gym.Env):
         # 用单个 Discrete 表示四维动作的展平组合，掩码语义与 MultiDiscrete 的 C 序展平一致
         self.action_space = spaces.Discrete(int(np.prod(self.nvec)))
 
-        n_loc = 2 * c.n_local * c.n_local
+        n_local_ch = 3 if c.obs_terrain else 2
+        n_loc = n_local_ch * c.n_local * c.n_local
         n_glob = 2 * c.n_global * c.n_global
-        self.n_scalar = 14 if c.obs_feedback else 12  # obs_feedback: +last_new/last_rejected
+        self.n_scalar = 16 if c.obs_feedback else 14  # 14 维基础标量，见 _get_obs
         self.obs_dim = n_loc + n_glob + self.n_scalar
         self.observation_space = spaces.Box(low=-1.0, high=1.0, shape=(self.obs_dim,), dtype=np.float32)
 
@@ -248,11 +325,26 @@ class CoverageEnv(gym.Env):
         self.poly = self._make_polygon(kind, rng, W, Hh)
         self.region_kind = kind
 
+        # 在世界里随机取一个能放下该区域的位置，格心高度按双线性采样
+        max_off = max(self.terrain.size_m - max(W, Hh), 0.0)
+        ox = float(rng.uniform(0.0, max_off)) if max_off > 0.0 else 0.0
+        oy = float(rng.uniform(0.0, max_off)) if max_off > 0.0 else 0.0
+        self.terrain_offset = (ox, oy)
+        self.h = self.terrain.crop(ox, oy, self.nx, self.ny)
+        self.h_min = float(self.h.min())
+        self.h_max = float(self.h.max())
+        self.relief = self.h_max - self.h_min
+        # asl 模式的基准高度：本回合区域的平均地面高度 + H，全程恒定
+        self.h_ref = float(self.h.mean())
+        self.z_ref = self.h_ref + self.cfg.H
+        self.min_agl = self.cfg.H * self.cfg.min_agl_frac
+        # 局部坡面法向：GSD 要按入射角折算，坡面朝向决定这块地能不能算有效覆盖
+        self.dhdx, self.dhdy = np.gradient(self.h, self.d)
+
         ix = (np.arange(self.nx) + 0.5) * self.d
         iy = (np.arange(self.ny) + 0.5) * self.d
         CX, CY = np.meshgrid(ix, iy, indexing="ij")
         self.in_region = points_in_polygon(CX.ravel(), CY.ravel(), self.poly).reshape(self.nx, self.ny)
-        # 去掉过小的碎片：只保留与主体连通的格子（按列扫描近似，简单起见去掉面积很小的凸出部分无需处理）
         self.nfz = np.zeros((self.nx, self.ny), dtype=bool)
         k = int(rng.integers(0, int(st["nfz_max"]) + 1))
         self.nfz_rects: List[Tuple[float, float, float, float]] = []
@@ -298,6 +390,25 @@ class CoverageEnv(gym.Env):
             p = (W + mg, cy)
         self.pos = np.array(p, dtype=float)
         self.heading = math.atan2(cy - p[1], cx - p[0])
+        self.z_uav = self.z_at(self.pos[0], self.pos[1])
+
+    # ------------------------------------------------------------------ 地形
+    def h_at(self, x, y):
+        """世界坐标下的地面高度（双线性，越界钳位）。"""
+        ox, oy = self.terrain_offset
+        return self.terrain.at(np.asarray(x, dtype=float) + ox, np.asarray(y, dtype=float) + oy)
+
+    def z_at(self, x, y) -> float:
+        """无人机在 (x,y) 的飞行高度。
+
+        - asl（默认）：等气压高度，z 恒为区域平均地面 + H；地形把它抬高时离地高度变小，
+      越过山脊时离地高度会被最小离地高度兜住（防撞地）。
+        - agl：地形跟随，离地高度恒为 H，地形只影响斜距与通视。
+        """
+        ground = float(self.h_at(x, y))
+        if self.cfg.alt_mode == "asl":
+            return max(self.z_ref, ground + self.min_agl)
+        return ground + self.cfg.H
 
     # ------------------------------------------------------------------ Gym API
     def reset(self, *, seed: Optional[int] = None, options: Optional[dict] = None):
@@ -319,8 +430,11 @@ class CoverageEnv(gym.Env):
         self.outside_region_count = 0
         self.nfz_valid_count = 0
         self.outside_required_count = 0
+        self.blocked_cells = 0
         self.last_new_cells = 0
         self.last_rejected_cells = 0
+        self.last_shaping = 0.0
+        self.last_completion = 0.0
         self.termination_reason = "running"
         self.traj: List[Dict] = []
         self._record(new_cells=0, repeat=0, reward=0.0, done=False)
@@ -339,9 +453,14 @@ class CoverageEnv(gym.Env):
             stage=int(self.episode_stage),
             region_kind=self.region_kind,
             region_cells=(self.nx, self.ny),
+            terrain_relief=float(self.relief),
+            alt_mode=str(self.cfg.alt_mode),
+            z_uav=float(self.z_uav),
+            agl=float(self.z_uav - float(self.h_at(self.pos[0], self.pos[1]))),
             nfz=len(self.nfz_rects),
             outside_valid_rate=float(self.outside_required_count / max(self.valid_cells, 1)),
             gsd_reject_rate=float(self.gsd_rejected_cells / max(self.geometry_cells, 1)),
+            blocked_rate=float(self.blocked_cells / max(self.geometry_cells, 1)),
             new_per_image=float(self.cover_count / max(self.image_count, 1)),
             outside_region_count=int(self.outside_region_count),
             nfz_valid_count=int(self.nfz_valid_count),
@@ -349,6 +468,7 @@ class CoverageEnv(gym.Env):
             geometry_cells=int(self.geometry_cells),
             valid_cells=int(self.valid_cells),
             gsd_rejected_cells=int(self.gsd_rejected_cells),
+            blocked_cells=int(self.blocked_cells),
             termination_reason=self.termination_reason,
         )
 
@@ -358,7 +478,10 @@ class CoverageEnv(gym.Env):
             pitch=float(self.pitch), yaw=float(self.yaw), t=float(self.t),
             cov=float(self.cover_count / max(self.n_required, 1)),
             rejected=int(self.last_rejected_cells),
-            new_cells=int(new_cells), repeat=int(repeat), reward=float(reward), done=bool(done),
+            blocked=int(self.blocked_cells),
+            new_cells=int(new_cells), repeat=int(repeat), reward=float(reward),
+            shaping=float(self.last_shaping), completion=float(self.last_completion),
+            done=bool(done),
         ))
 
     # ------------------------------------------------------------------ 几何
@@ -402,17 +525,17 @@ class CoverageEnv(gym.Env):
         dist = np.where(cone[None, None] < self.delta, cone[None, None], dist)
         valid = dist <= self.upper_step + 1e-9
 
-        if c.enforce_settle and not c.lock_gimbal and c.fixed_step_time is None:
-            # 快门必须等稳定：rho < V×(转动+恢复) 的拍照动作屏蔽，杜绝途中/恢复期内成像
-            settle = c.V * dt_total  # (n_pitch, n_yaw)；恒有 settle <= cone，故每角度组合至少留 dist=1.0
-            valid = valid & (dist >= settle[None, None, :, :] - 1e-9)
-
         # 横向档：半锥角的比例，半锥角 = rho / R_min
         phi = self.lat_fracs[None, :, None, None] * (dist / self.cfg.R_min)
         rho = np.broadcast_to(dist, phi.shape)
         x, y = self._endpoint(rho, phi)
         xm, ym = self._endpoint(0.5 * rho, 0.5 * phi)  # 弧中点
         valid = valid & self._in_bounds(x, y) & ~self._in_nfz(x, y) & ~self._in_nfz(xm, ym)
+
+        if c.enforce_settle and not c.lock_gimbal and c.fixed_step_time is None:
+            # 快门必须等稳定：rho < V×(转动+恢复) 的拍照动作屏蔽，杜绝途中/恢复期内成像
+            settle = np.broadcast_to(cone[None, None], (c.n_dist, c.n_lat, c.n_pitch, c.n_yaw))
+            valid = valid & (dist >= settle - 1e-9)
 
         full_shape = (c.n_dist, c.n_lat, c.n_pitch, c.n_yaw)
         valid = np.array(np.broadcast_to(valid, full_shape))  # 统一到完整动作形状
@@ -436,51 +559,180 @@ class CoverageEnv(gym.Env):
             return np.array(np.unravel_index(int(a[0]), self.nvec))
         return a[:4]
 
-    def _footprint(self, x: float, y: float, heading: float, pitch: float, yaw: float) -> np.ndarray:
-        """相机视场四角与地面交点，返回 4×2 的世界坐标（相机在 (x,y)，高度 H，z 轴向下）。"""
-        ca, sa = math.cos(heading + yaw), math.sin(heading + yaw)
-        st, ct = math.sin(pitch), math.cos(pitch)
-        # NED：光轴、相机 x 轴（短边方向）、相机 y 轴（长边方向）
-        axis = np.array([st * ca, st * sa, ct])
-        cam_x = np.array([-sa, ca, 0.0])
-        cam_y = np.array([ct * ca, ct * sa, -st])
-        tx, ty = math.tan(self.a_s), math.tan(self.a_l)
-        pts = []
-        for u, v in ((-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)):  # 凸多边形顺序
-            ray = axis + u * tx * cam_x + v * ty * cam_y
-            s = self.cfg.H / ray[2]
-            pts.append((x + s * ray[0], y + s * ray[1]))
-        return np.array(pts)
+    # ------------------------------------------- 状态快照（单步贪心等在线搜索用）
+    _SNAP_FIELDS = (
+        "t", "steps", "turn_total", "cover_count", "repeat_cells", "image_count",
+        "geometry_cells", "valid_cells", "gsd_rejected_cells", "blocked_cells",
+        "outside_region_count", "nfz_valid_count", "outside_required_count",
+        "last_new_cells", "last_rejected_cells", "last_shaping", "last_completion",
+        "termination_reason", "z_uav",
+    )
 
-    def observation_masks(self, quad: np.ndarray, x: float, y: float) -> Tuple[slice, slice, np.ndarray, np.ndarray]:
-        """返回局部网格的几何足迹掩码与同时满足径向 GSD 限制的有效掩码。"""
-        ix0 = max(int(np.floor(quad[:, 0].min() / self.d)), 0)
-        ix1 = min(int(np.floor(quad[:, 0].max() / self.d)), self.nx - 1)
-        iy0 = max(int(np.floor(quad[:, 1].min() / self.d)), 0)
-        iy1 = min(int(np.floor(quad[:, 1].max() / self.d)), self.ny - 1)
+    def save_state(self) -> Dict[str, object]:
+        """保存本步之前需要回滚的动态状态（不含地形、区域等静态量）。"""
+        snap: Dict[str, object] = {name: getattr(self, name) for name in self._SNAP_FIELDS}
+        snap["pos"] = np.array(self.pos, dtype=float, copy=True)
+        snap["heading"] = float(self.heading)
+        snap["pitch"] = float(self.pitch)
+        snap["yaw"] = float(self.yaw)
+        snap["covered"] = self.covered.copy()
+        snap["traj_len"] = len(self.traj)
+        return snap
+
+    def load_state(self, snap: Dict[str, object]) -> None:
+        """恢复到 save_state 时的状态，用于试算动作而不污染真实回合。"""
+        for name in self._SNAP_FIELDS:
+            setattr(self, name, snap[name])
+        self.pos = np.array(snap["pos"], dtype=float, copy=True)
+        self.heading = float(snap["heading"])
+        self.pitch = float(snap["pitch"])
+        self.yaw = float(snap["yaw"])
+        self.covered = snap["covered"].copy()
+        del self.traj[int(snap["traj_len"]):]
+
+    def probe(self, action) -> Tuple[float, bool, bool, int, str, np.ndarray]:
+        """试算一步，不改变环境状态。
+
+        返回 (即时奖励, 是否达成目标, 是否截断, 新增有效格, 终止原因, 本步到达位置)。
+        """
+        snap = self.save_state()
+        try:
+            _, reward, terminated, truncated, _ = self.step(action, _with_obs=False)
+            return (
+                float(reward), bool(terminated), bool(truncated),
+                int(self.last_new_cells), str(self.termination_reason),
+                np.array(self.pos, dtype=float, copy=True),
+            )
+        finally:
+            self.load_state(snap)
+
+    def bounds_violation(self, pos: np.ndarray) -> float:
+        """位置超出允许活动范围的距离（界内为 0）。"""
+        x0, x1, y0, y1 = self.bounds
+        return float(max(0.0, x0 - pos[0], pos[0] - x1, y0 - pos[1], pos[1] - y1))
+
+    def edge_clearance(self, pos: np.ndarray) -> float:
+        """位置到允许活动范围最近边界的距离（越界为负）。"""
+        x0, x1, y0, y1 = self.bounds
+        return float(min(pos[0] - x0, x1 - pos[0], pos[1] - y0, y1 - pos[1]))
+
+    # ------------------------------------------------------------------ 成像
+    def _camera_axes(self, heading: float, pitch: float, yaw: float):
+        """返回 (光轴, 相机短边轴, 相机长边轴)，z 轴向上。"""
+        ca, sa = math.cos(heading + yaw), math.sin(heading + yaw)
+        ct, st = math.cos(pitch), math.sin(pitch)
+        b = (st * ca, st * sa, -ct)                 # 光轴（向下）
+        ex = (-sa, ca, 0.0)                          # 短边方向
+        ey = (ct * ca, ct * sa, st)                  # 长边方向
+        return b, ex, ey
+
+    def _ray_hit(self, x: float, y: float, z: float, dx: float, dy: float, dz: float) -> Tuple[float, float]:
+        """沿视线找与地形的交点；射线永远在地形之上时按最大射程返回。"""
+        tmax = 3.0 * self.max_slant_range
+        if z + tmax * dz > float(self.h_at(x + tmax * dx, y + tmax * dy)):
+            return x + tmax * dx, y + tmax * dy
+        lo, hi = 0.0, tmax
+        for _ in range(28):                       # 二分求交
+            mid = 0.5 * (lo + hi)
+            if z + mid * dz > float(self.h_at(x + mid * dx, y + mid * dy)):
+                lo = mid
+            else:
+                hi = mid
+        t = 0.5 * (lo + hi)
+        return x + t * dx, y + t * dy
+
+    def _footprint(self, x: float, y: float, heading: float, pitch: float, yaw: float) -> np.ndarray:
+        """相机视场四角射线与地形的交点，返回 4×2 的世界坐标（绘图/掩码共用）。
+
+        四条角射线一起做二分（向量化），数学与逐条二分完全一致，只是快一个量级。
+        """
+        b, ex, ey = self._camera_axes(heading, pitch, yaw)
+        z = self.z_at(x, y)
+        u = np.array([-1.0, 1.0, 1.0, -1.0])       # 凸多边形顺序
+        v = np.array([-1.0, -1.0, 1.0, 1.0])
+        dx = b[0] + u * self.tan_s * ex[0] + v * self.tan_l * ey[0]
+        dy = b[1] + u * self.tan_s * ex[1] + v * self.tan_l * ey[1]
+        dz = b[2] + u * self.tan_s * ex[2] + v * self.tan_l * ey[2]
+        tmax = 3.0 * self.max_slant_range
+        above_end = z + tmax * dz > self.h_at(x + tmax * dx, y + tmax * dy)
+        lo = np.zeros(4)
+        hi = np.full(4, tmax)
+        for _ in range(28):                        # 二分求交
+            mid = 0.5 * (lo + hi)
+            above = z + mid * dz > self.h_at(x + mid * dx, y + mid * dy)
+            lo = np.where(above, mid, lo)
+            hi = np.where(above, hi, mid)
+        t = np.where(above_end, tmax, 0.5 * (lo + hi))
+        return np.stack([x + t * dx, y + t * dy], axis=1)
+
+    def observation_masks(
+        self,
+        quad: np.ndarray,
+        x: float,
+        y: float,
+        heading: Optional[float] = None,
+        pitch: Optional[float] = None,
+        yaw: Optional[float] = None,
+    ) -> Tuple[slice, slice, np.ndarray, np.ndarray]:
+        """返回局部窗口、几何视场掩码与"视场内 + GSD 达标 + 未被遮挡"的有效掩码。"""
+        heading = self.heading if heading is None else heading
+        pitch = self.pitch if pitch is None else pitch
+        yaw = self.yaw if yaw is None else yaw
+
+        pad = 1  # 地形起伏会让足迹外扩，留一格余量
+        ix0 = max(int(np.floor(quad[:, 0].min() / self.d)) - pad, 0)
+        ix1 = min(int(np.floor(quad[:, 0].max() / self.d)) + pad, self.nx - 1)
+        iy0 = max(int(np.floor(quad[:, 1].min() / self.d)) - pad, 0)
+        iy1 = min(int(np.floor(quad[:, 1].max() / self.d)) + pad, self.ny - 1)
         if ix1 < ix0 or iy1 < iy0:
             empty = np.zeros((0, 0), dtype=bool)
             return slice(0, 0), slice(0, 0), empty, empty.copy()
+
         sx, sy = slice(ix0, ix1 + 1), slice(iy0, iy1 + 1)
         cx = (np.arange(ix0, ix1 + 1) + 0.5) * self.d
         cy = (np.arange(iy0, iy1 + 1) + 0.5) * self.d
         CX, CY = np.meshgrid(cx, cy, indexing="ij")
-        PX, PY = CX.ravel(), CY.ravel()
-        inside = np.ones_like(PX, dtype=bool)
-        inside_neg = np.ones_like(PX, dtype=bool)
-        for i in range(4):
-            x1, y1 = quad[i]
-            x2, y2 = quad[(i + 1) % 4]
-            cr = (x2 - x1) * (PY - y1) - (y2 - y1) * (PX - x1)
-            inside &= cr >= -1e-9
-            inside_neg &= cr <= 1e-9
-        raw = (inside | inside_neg).reshape(CX.shape)  # 顶点顺时针或逆时针均可
-        slant_sq = (CX - x) ** 2 + (CY - y) ** 2 + self.cfg.H**2
-        valid = raw & (slant_sq <= self.max_slant_range_sq + 1e-9)
+        CZ = self.h[sx, sy]                                  # 格心地面高度
+
+        # --- 视场判定：足迹多边形（四条角射线与地形的交点）在地面上的投影 ---
+        # 平地时它就是原来的梯形；有地形时四角已按射线-地形求交得到，自动含坡面拉伸
+        raw = points_in_polygon(CX, CY, quad)
+
+        # --- GSD 限制 ---
+        # 径向 GSD = s·β / cos(i)，β 是单像元角分辨率，i 是视线与局部坡面法向的夹角。
+        # 平地上 i 恒等于视线倾角、s = H/cos(i)，退化成原来的 (s/H)² 判据；
+        # 有起伏时 i 由坡面法向决定，背向相机的坡更早被拒收。
+        z_cam = self.z_at(x, y)
+        vx, vy, vz = CX - x, CY - y, CZ - z_cam
+        slant_sq = vx * vx + vy * vy + vz * vz
+        if self.cfg.slope_gsd:
+            gx, gy = self.dhdx[sx, sy], self.dhdy[sx, sy]
+            # 坡面法向 n = (-dh/dx, -dh/dy, 1)，cos(i) = |v·n| / (|v|·|n|)
+            dot = np.abs(-vx * gx - vy * gy + vz)
+            norm_n = np.sqrt(gx * gx + gy * gy + 1.0)
+            norm_v = np.sqrt(np.maximum(slant_sq, 1e-12))
+            cos_i = np.clip(dot / (norm_v * norm_n), 1e-3, 1.0)
+            gsd_ok = slant_sq / (cos_i * cos_i) <= self.max_slant_eff_sq + 1e-9
+        else:
+            gsd_ok = slant_sq <= self.max_slant_range_sq + 1e-9  # 旧判据：只用斜距
+
+        # --- 通视（地形遮挡） ---
+        visible = np.ones_like(raw)
+        k = int(self.cfg.los_samples)
+        if k >= 2:
+            blocked = np.zeros_like(raw)
+            for i in range(1, k):
+                t = i / k
+                hs = self.h_at(x + t * vx, y + t * vy)
+                zs = z_cam + t * vz
+                blocked |= hs > zs
+            visible = ~blocked
+
+        valid = raw & gsd_ok & visible
         return sx, sy, raw, valid
 
     def _apply_footprint(self, quad: np.ndarray, x: float, y: float) -> Tuple[int, int]:
-        """只按 GSD 有效且 required 的格子记账，并累计逐照片诊断事件。"""
+        """只按 GSD 有效、通视且 required 的格子记账，并累计逐照片诊断事件。"""
         sx, sy, raw, valid = self.observation_masks(quad, x, y)
         self.image_count += 1
         self.geometry_cells += int(raw.sum())
@@ -489,28 +741,39 @@ class CoverageEnv(gym.Env):
         self.outside_region_count += int((valid & ~self.in_region[sx, sy]).sum())
         self.nfz_valid_count += int((valid & self.nfz[sx, sy]).sum())
         self.outside_required_count += int((valid & ~self.required[sx, sy]).sum())
+        self.last_rejected_cells = int((raw & ~valid).sum())
 
         sel = valid & self.required[sx, sy]
         sub = self.covered[sx, sy]
         new = int((sel & (sub == 0)).sum())
         rep = int((sel & (sub > 0)).sum())
         sub[sel] += 1
-        self.last_new_cells = new                            # obs_feedback：本帧新有效覆盖
-        self.last_rejected_cells = int((raw & ~valid).sum())  # obs_feedback：本帧 GSD 作废
+        self.last_new_cells = new
         return new, rep
 
-    def step(self, action):
+    def _potential(self, frac_cov: Optional[float] = None) -> float:
+        """势函数：(bonus_success - bonus_completion) × 覆盖达标度 × 剩余时间比例。"""
+        c = self.cfg
+        if frac_cov is None:
+            frac_cov = self.cover_count / max(self.n_required, 1)
+        reach = min(1.0, frac_cov / max(self.episode_cov_target, 1e-6))
+        shaped = max(c.bonus_success - c.bonus_completion, 0.0)
+        return shaped * reach * max(0.0, 1.0 - self.t / max(self.T_max, 1e-9))
+
+    def step(self, action, *, _with_obs: bool = True):
         a = self.decode_action(action)
         c = self.cfg
-        old_pos = np.array(self.pos, dtype=float)  # 方向塑形用：本步起点
         mask = self.action_masks()
         if not mask[self._mask_index(a)]:
-            # 被屏蔽的动作：按"原地直飞最小步"处理并扣分，避免环境卡死
-            dist0 = c.n_dist - 1 if c.enforce_settle else 0  # enforce_settle 下退路也须满足稳定约束
-            a = np.array([dist0, (c.n_lat - 1) // 2, 0, (c.n_yaw - 1) // 2])
-            penalty_invalid = -c.penalty_fail / 2.0  # 正数罚额：penalty_fail=-20 时罚 10 分（奖励中做减法）
+            # 掩码全空时的兜底：按"原地直飞最小步"处理并扣一小笔固定分。
+            # 这是环境约束的兜底，不属于奖励设计的一部分。
+            a = np.array([0, (c.n_lat - 1) // 2, 0, (c.n_yaw - 1) // 2])
+            penalty_invalid = 1.0
         else:
             penalty_invalid = 0.0
+
+        # --- 动作前先记下势函数值（本步开始前的覆盖与时间）
+        phi_old = self._potential()
 
         pitch_t = float(self.pitch_targets[a[2]])
         yaw_t = float(self.yaw_targets[a[3]])
@@ -523,7 +786,7 @@ class CoverageEnv(gym.Env):
             cone = c.V * dt_rot
         else:
             dt_rot = max(abs(pitch_t - self.pitch) / self.omega_p, abs(yaw_t - self.yaw) / self.omega_y)
-            cone = c.V * max(dt_rot + c.camera_recovery_s, self.t_dwell)   # 与 action_masks 一致：转动+恢复时间
+            cone = c.V * max(dt_rot + c.camera_recovery_s, self.t_dwell)  # 与 action_masks 一致
         rho = max(self.delta, float(self.dist_fracs[a[0]]) * cone)
         if cone < self.delta:
             rho = cone
@@ -553,30 +816,21 @@ class CoverageEnv(gym.Env):
         self.t += t_arrival
         self.steps += 1
         self.turn_total += abs(phi)
+        self.z_uav = self.z_at(new_pos[0], new_pos[1])
 
         quad = self._footprint(new_pos[0], new_pos[1], new_heading, pitch_fire, yaw_fire)
         new_cells, repeat = self._apply_footprint(quad, new_pos[0], new_pos[1])
         self.cover_count += new_cells
         self.repeat_cells += repeat
 
-        # 方向塑形（势函数型）：向最近未覆盖 required 格逼近给正奖励、远离给负，往返振荡净零
-        approach = 0.0
-        if c.w_approach > 0.0:
-            rem = self.required & (self.covered == 0)
-            if rem.any():
-                rix, riy = np.nonzero(rem)
-                gx = (rix + 0.5) * self.d
-                gy = (riy + 0.5) * self.d
-                d_old = math.sqrt(float(np.min((gx - old_pos[0]) ** 2 + (gy - old_pos[1]) ** 2)))
-                d_new = math.sqrt(float(np.min((gx - new_pos[0]) ** 2 + (gy - new_pos[1]) ** 2)))
-                approach = c.w_approach * (d_old - d_new) / self.d
-
-        step_cost = c.w_time * t_arrival if c.w_time > 0.0 else c.w_step  # 按秒计费（替代按步）
-        reward = c.w_new * new_cells / max(self.n_required, 1) \
-            + approach \
-            - c.w_repeat * repeat / max(self.n_required, 1) \
-            - c.w_turn * abs(phi) / math.pi \
-            - step_cost - penalty_invalid
+        # ---------------- 奖励：只有 4 项 ----------------
+        # ① 覆盖进度：新增 required 有效格 / n_required，全程累计 +w_cov
+        reward = c.w_cov * new_cells / max(self.n_required, 1)
+        # ② 时间代价：按 T_ref 归一（每飞满一个基准扫描时间扣 w_time 分），
+        #    这样各阶段的"时间压力 / 覆盖收益"比例一致，不会因为区域大小而失衡
+        reward -= c.w_time * (t_arrival / max(self.T_ref, 1e-6))
+        # 掩码兜底（非奖励项）
+        reward -= penalty_invalid
 
         frac_cov = self.cover_count / max(self.n_required, 1)
         terminated = bool(frac_cov >= self.episode_cov_target)
@@ -584,17 +838,25 @@ class CoverageEnv(gym.Env):
         out = not self._in_bounds(np.array(new_pos[0]), np.array(new_pos[1]))
         if out:
             truncated = True
+            # ③ 出界约束：固定罚 + 把"剩余时间本来要付的时间代价"一次性计清，
+            #    这样提前出界永远不比继续飞到超时分数高
             reward += c.penalty_oob
+            reward -= c.w_time * max(self.T_max - self.t, 0.0) / max(self.T_ref, 1e-6)
         if self.t >= self.T_max:
             truncated = True
-            reward += c.penalty_fail
+        # ④ 终点奖：
+        #    a) 逐步发放部分以势函数形式给出，出界时势清零，已累计的被收回
+        #    b) 完成奖只在覆盖达标那一步给一次，按剩余时间折减；出界或超时拿不到
+        phi_new = 0.0 if out else self._potential(frac_cov)
+        self.last_shaping = phi_new - phi_old
+        reward += self.last_shaping
+        if terminated and not out:
+            self.last_completion = c.bonus_completion * max(0.0, 1.0 - self.t / max(self.T_max, 1e-9))
+        else:
+            self.last_completion = 0.0
+        reward += self.last_completion
         if terminated:
             self.termination_reason = "success"
-            # 成功奖按剩余时间折减：立即完成拿全额，拖到时限只拿 success_bonus_min_frac
-            remaining = max(0.0, 1.0 - self.t / self.T_max)
-            reward += c.bonus_success * (
-                c.success_bonus_min_frac + (1.0 - c.success_bonus_min_frac) * remaining
-            )
         elif out:
             self.termination_reason = "out_of_bounds"
         elif self.t >= self.T_max:
@@ -603,7 +865,7 @@ class CoverageEnv(gym.Env):
             self.termination_reason = "running"
 
         self._record(new_cells, repeat, reward, terminated or truncated)
-        obs = self._get_obs()
+        obs = self._get_obs() if _with_obs else None  # 试算时空出观测编码，省一半时间
         info = self._info()
         info["reward"] = float(reward)
         return obs, float(reward), terminated, truncated, info
@@ -623,7 +885,15 @@ class CoverageEnv(gym.Env):
         if ok.any():
             cov[ok] = (self.covered[ix[ok], iy[ok]] > 0)
             reg[ok] = self.required[ix[ok], iy[ok]]
-        return np.stack([cov, reg])  # (2, n, n)
+        layers = [cov, reg]
+        if self.cfg.obs_terrain:
+            # 地形相对高度：相对本机正下方地面，按 H 归一
+            rel = np.zeros((n, n), dtype=np.float32)
+            if ok.any():
+                rel[ok] = np.clip((self.h[ix[ok], iy[ok]] - float(self.h_at(self.pos[0], self.pos[1])))
+                                  / max(self.cfg.H, 1e-6), -1.0, 1.0)
+            layers.append(rel)
+        return np.stack(layers)
 
     def _global_map(self) -> np.ndarray:
         n = self.cfg.n_global
@@ -641,40 +911,44 @@ class CoverageEnv(gym.Env):
 
     def _get_obs(self) -> np.ndarray:
         W, Hh = self.nx * self.d, self.ny * self.d
+        ch, sh = math.cos(self.heading), math.sin(self.heading)
         cx, cy = W / 2.0, Hh / 2.0
-        half = max(W, Hh) / 2.0
-        ix, iy = self._cell_index(np.array(self.pos[0]), np.array(self.pos[1]))
-        over = 1.0 if (0 <= ix < self.nx and 0 <= iy < self.ny and self.required[ix, iy]) else 0.0
-        # 全局指引标量：指向最近未覆盖 required 格的方位与距离（世界系）
+        to_cx, to_cy = cx - self.pos[0], cy - self.pos[1]
+        guide_x = (to_cx * ch + to_cy * sh) / max(W, Hh)
+        guide_y = (-to_cx * sh + to_cy * ch) / max(W, Hh)
+        guide_dist = math.hypot(to_cx, to_cy) / max(W, Hh)
         rem = self.required & (self.covered == 0)
         if rem.any():
             rix, riy = np.nonzero(rem)
             gx = (rix + 0.5) * self.d
             gy = (riy + 0.5) * self.d
-            sq = (gx - self.pos[0]) ** 2 + (gy - self.pos[1]) ** 2
-            j = int(np.argmin(sq))
-            dist = math.sqrt(float(sq[j]))
-            guide_x = (gx[j] - self.pos[0]) / dist if dist > 1e-9 else 0.0
-            guide_y = (gy[j] - self.pos[1]) / dist if dist > 1e-9 else 0.0
-            guide_dist = min(dist / half, 1.0)
+            d2 = (gx - self.pos[0]) ** 2 + (gy - self.pos[1]) ** 2
+            j = int(np.argmin(d2))
+            nx, ny = gx[j] - self.pos[0], gy[j] - self.pos[1]
+            near_x = (nx * ch + ny * sh) / max(W, Hh)
+            near_y = (-nx * sh + ny * ch) / max(W, Hh)
+            near_d = math.sqrt(float(d2[j])) / max(W, Hh)
         else:
-            guide_x = guide_y = guide_dist = 0.0
+            near_x = near_y = near_d = 0.0
+        over = self.cover_count / max(self.n_required, 1)
+
         scalars = np.array([
-            (self.pos[0] - cx) / half,
-            (self.pos[1] - cy) / half,
-            math.sin(self.heading),
+            self.pos[0] / W,
+            self.pos[1] / Hh,
             math.cos(self.heading),
+            math.sin(self.heading),
             self.pitch / self.theta_max,
             self.yaw / self.psi_max,
-            self.cover_count / max(self.n_required, 1),
-            min(self.t / self.T_max, 1.0),
             over,
+            min(self.t / self.T_max, 1.0),
             guide_x,
             guide_y,
             guide_dist,
+            near_x,
+            near_y,
+            near_d,
         ], dtype=np.float32)
         if self.cfg.obs_feedback:
-            # 每帧拍照回执：新有效覆盖 / GSD 作废（按最大足迹格数 ~128 归一）
             scalars = np.concatenate([scalars, np.array([
                 self.last_new_cells / 128.0,
                 self.last_rejected_cells / 128.0,

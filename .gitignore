@@ -1,2 +1,5 @@
 .claude/
 .superpowers/
+
+# DEM 原始 tif 体积大（51MB），不入库；本地保留，缺失时由数据包重新放置
+data/chengduDEM/*.tif

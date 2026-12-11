@@ -1,0 +1,2 @@
+policy,stage,seed,region_kind,region_cells,region_hash,grid,actions,success,coverage,time_s,steps,termination,repeat_rate,gsd_reject_rate,reward_total,reward_coverage,reward_time,reward_shaping,reward_terminal,probes,probe_seconds,seconds_per_step,oob_excluded,oob_forced,margin_excluded,margin_forced,rollouts,wall_seconds
+greedy,4,11,convex,134x134,9cd067cf4efb3f51dca440db9f9715106845091a363d79b4db7ce6aefe1bab6d,fine,7020,0,0.632659,481.662,400,running,2.704821,0.357927,82.9381,63.2659,-2.086,21.7582,0.0,200800,479.15,1.1979,0,0,5556,10,0,480.3

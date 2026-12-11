@@ -1,0 +1,2 @@
+policy,stage,seed,region_kind,region_cells,region_hash,grid,actions,success,coverage,time_s,steps,termination,repeat_rate,gsd_reject_rate,reward_total,reward_coverage,reward_time,reward_shaping,reward_terminal,probes,probe_seconds,seconds_per_step,oob_excluded,oob_forced,margin_excluded,margin_forced,rollouts,wall_seconds
+lookahead,4,11,convex,134x134,9cd067cf4efb3f51dca440db9f9715106845091a363d79b4db7ce6aefe1bab6d,coarse,2268,0,0.989269,1829.377,1600,running,5.060809,0.264922,141.1632,98.9269,-3.9614,46.1977,-0.0,1504828,3912.37,2.4452,0,0,27401,55,12356,3917.3

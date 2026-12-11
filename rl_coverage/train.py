@@ -12,6 +12,7 @@ import argparse
 import importlib.util
 import json
 import sys
+from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -19,7 +20,7 @@ import torch
 from sb3_contrib import MaskablePPO
 from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
 from stable_baselines3.common.monitor import Monitor
-from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
+from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coverage_rl import CoverageEnv, EnvConfig  # noqa: E402
@@ -37,9 +38,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--device", type=str, default="auto", help="auto / cpu / cuda")
     p.add_argument("--start-stage", type=int, default=0)
     p.add_argument("--gimbal-grid", choices=("coarse", "fine"), default="coarse")
-    p.add_argument("--fine-pitch-step", type=float, default=3.0, help="fine 网格俯仰步长（度），默认 3=旧细档")
-    p.add_argument("--fine-yaw-step", type=float, default=5.0, help="fine 网格方位步长（度），默认 5=旧细档")
+    p.add_argument("--fine-pitch-step", type=float, default=5.0, help="fine 网格俯仰步长（度），默认 5=实验确定值")
+    p.add_argument("--fine-yaw-step", type=float, default=15.0, help="fine 网格方位步长（度），默认 15=实验确定值")
     p.add_argument("--batch-size", type=int, default=256)
+    p.add_argument("--no-reward-norm", action="store_true",
+                   help="关闭奖励缩放（消融对照用）。默认开启：训练时奖励除以回报的滑动标准差，观测不变")
+    p.add_argument("--cnn-width", type=int, default=24, help="局部图/全局图卷积第一层通道数（旧结构为 16）")
+    p.add_argument("--features-dim", type=int, default=384, help="编码器输出特征维度（旧结构为 256）")
+    p.add_argument("--hidden-width", type=int, default=256, help="策略头与价值头的隐藏层宽度（旧结构为 128）")
     p.add_argument("--vec-env", choices=("dummy", "subproc"), default="dummy")
     p.add_argument("--no-gimbal", action="store_true", help="基线：云台锁定向下，步长取重叠上限")
     p.add_argument("--fixed-step", type=float, default=None, help="基线：固定步长时间 (s)")
@@ -47,14 +53,29 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--ent-coef", type=float, default=0.01)
     p.add_argument("--ent-coef-end", type=float, default=0.001,
                    help="熵系数线性退火终点（从 --ent-coef 随训练进度线性降到该值）")
-    p.add_argument("--w-time", type=float, default=0.0,
-                   help="按秒计费权重：每步 -w_time×Δt_sim；>0 时替代 w_step")
-    p.add_argument("--penalty-oob", type=float, default=None,
-                   help="出界罚（默认沿用 EnvConfig 原值 -5）")
+    p.add_argument("--w-cov", type=float, default=100.0,
+                   help="覆盖进度奖励：全部 required 格覆盖完累计 +w_cov")
+    p.add_argument("--w-time", type=float, default=40.0,
+                   help="时间代价：每飞满一个基准扫描时间 T_ref 扣 w_time 分")
+    p.add_argument("--bonus-success", type=float, default=50.0,
+                   help="终点奖总额：逐步发放部分 + 完成奖，均按剩余时间线性折减")
+    p.add_argument("--bonus-completion", type=float, default=15.0,
+                   help="终点奖中覆盖达标那一步一次性发放的部分（其余逐步发放）")
+    p.add_argument("--penalty-oob", type=float, default=-20.0,
+                   help="出界罚")
     p.add_argument("--enforce-settle", action="store_true",
                    help="屏蔽未等相机稳定（转动+恢复）的拍照动作")
     p.add_argument("--obs-feedback", action="store_true",
                    help="观测追加 last_new/last_rejected 两维标量")
+    p.add_argument("--terrain", choices=("dem", "synthetic", "flat"), default="dem",
+                   help="地形模式：dem=读 data 下的 DEM；synthetic=合成地形；flat=平地")
+    p.add_argument("--dem-path", type=str, default=None, help="显式指定 DEM tif 路径")
+    p.add_argument("--terrain-relief", type=float, default=800.0,
+                   help="自动挑 DEM 窗口时期望的起伏（米）；越大坡越陡")
+    p.add_argument("--alt-mode", choices=("asl", "agl"), default="asl",
+                   help="asl=等气压高度（起伏直接改变离地高度）；agl=地形跟随（离地高度恒定）")
+    p.add_argument("--no-obs-terrain", action="store_true",
+                   help="不在局部图里加入地形相对高度通道（回到 2 通道）")
     return p.parse_args(argv)
 
 
@@ -63,6 +84,33 @@ def make_env(seed: int, rank: int, cfg: EnvConfig, stage: int) -> Callable[[], M
         return Monitor(CoverageEnv(cfg, stage=stage, seed=seed + rank))
 
     return _init
+
+
+def wrap_for_training(vec_env, gamma: float = 0.99):
+    """训练时缩放奖励：除以折扣回报的滑动标准差（裁剪到 ±10），观测原样保留。
+
+    奖励量级在 100 上下（覆盖满分 100 + 终点奖 50），不缩放时价值损失的量级在 1e3~1e4，
+    与 3e-4 的学习率搭配容易震荡。观测本身已经裁剪到 [-1, 1]，所以不做观测归一化。
+    缩放只存在于训练；评估与基准对照仍用环境原始奖励，不受这里影响。
+    """
+    return VecNormalize(
+        vec_env, training=True, norm_obs=False, norm_reward=True,
+        clip_reward=10.0, gamma=gamma,
+    )
+
+
+class VecNormalizeSaveCallback(BaseCallback):
+    """与 CheckpointCallback 同频保存奖励缩放的统计量，断点续训时才能接上同一套缩放。"""
+
+    def __init__(self, save_path: Path, save_freq: int, verbose: int = 0) -> None:
+        super().__init__(verbose)
+        self.save_path = save_path
+        self.save_freq = max(int(save_freq), 1)
+
+    def _on_step(self) -> bool:
+        if self.n_calls % self.save_freq == 0 and isinstance(self.training_env, VecNormalize):
+            self.training_env.save(str(self.save_path / "vec_normalize.pkl"))
+        return True
 
 
 class EntropyAnnealCallback(BaseCallback):
@@ -93,23 +141,37 @@ def main() -> None:
     if args.fixed_step is not None:
         cfg.fixed_step_time = float(args.fixed_step)
     cfg.w_time = float(args.w_time)
+    cfg.w_cov = float(args.w_cov)
+    cfg.bonus_success = float(args.bonus_success)
+    cfg.bonus_completion = min(float(args.bonus_completion), cfg.bonus_success)
+    cfg.penalty_oob = float(args.penalty_oob)
     cfg.enforce_settle = bool(args.enforce_settle)
     cfg.obs_feedback = bool(args.obs_feedback)
-    if args.penalty_oob is not None:
-        cfg.penalty_oob = float(args.penalty_oob)
+    cfg.terrain.mode = args.terrain
+    cfg.terrain.target_relief_m = float(args.terrain_relief)
+    cfg.alt_mode = args.alt_mode
+    if args.dem_path:
+        cfg.terrain.dem_path = args.dem_path
+    cfg.obs_terrain = not args.no_obs_terrain
 
     vec_cls = SubprocVecEnv if args.vec_env == "subproc" else DummyVecEnv
     env = vec_cls([
         make_env(args.seed, rank, cfg, args.start_stage)
         for rank in range(args.n_envs)
     ])
+    reward_norm = not args.no_reward_norm
+    if reward_norm:
+        env = wrap_for_training(env, gamma=0.99)
+    n_local_ch = 3 if cfg.obs_terrain else 2
     policy_kwargs = dict(
         features_extractor_class=CoverageExtractor,
         features_extractor_kwargs=dict(
-            local_shape=(2, cfg.n_local, cfg.n_local),
+            local_shape=(n_local_ch, cfg.n_local, cfg.n_local),
             global_shape=(2, cfg.n_global, cfg.n_global),
+            features_dim=args.features_dim,
+            cnn_width=args.cnn_width,
         ),
-        net_arch=dict(pi=[128], vf=[128]),
+        net_arch=dict(pi=[args.hidden_width], vf=[args.hidden_width]),
     )
     device = args.device if args.device != "auto" else (
         "cuda" if torch.cuda.is_available() else "cpu"
@@ -120,15 +182,25 @@ def main() -> None:
         f"batch_size={args.batch_size} vec_env={args.vec_env} "
         f"lock_gimbal={cfg.lock_gimbal} fixed_step_time={cfg.fixed_step_time} "
         f"ent_coef={args.ent_coef}->{args.ent_coef_end} "
+        f"reward_norm={reward_norm} backbone=cnn{args.cnn_width}/feat{args.features_dim}/hidden{args.hidden_width} "
         f"min_step={cfg.min_step_m}m recovery={cfg.camera_recovery_s}s "
-        f"cov_target={cfg.cov_target_start}->{cfg.coverage_target} w_approach={cfg.w_approach} "
-        f"w_time={cfg.w_time} oob={cfg.penalty_oob} settle={cfg.enforce_settle} "
+        f"terrain={cfg.terrain.mode}(obs_ch={n_local_ch}) relief_target={cfg.terrain.target_relief_m}m "
+        f"alt_mode={cfg.alt_mode} slope_gsd={cfg.slope_gsd} "
+        f"cov_target={cfg.cov_target_start}->{cfg.coverage_target} "
+        f"w_cov={cfg.w_cov} w_time={cfg.w_time}/T_ref bonus={cfg.bonus_success}"
+        f"(含完成奖 {cfg.bonus_completion}) "
+        f"oob={cfg.penalty_oob} settle={cfg.enforce_settle} "
         f"obs_fb={cfg.obs_feedback}",
         flush=True,
     )
 
     tb_log = str(out_dir) if importlib.util.find_spec("tensorboard") is not None else None
     if args.resume:
+        stats_path = Path(args.resume).parent / "vec_normalize.pkl"
+        if reward_norm and stats_path.exists():
+            env = VecNormalize.load(str(stats_path), env)  # 接上训练中断时的缩放统计量
+        elif reward_norm:
+            print(f"[train] 警告：{stats_path} 不存在，奖励缩放统计量从头累计", flush=True)
         model = MaskablePPO.load(args.resume, env=env, device=device, seed=args.seed)
         model.batch_size = args.batch_size
     else:
@@ -140,25 +212,31 @@ def main() -> None:
             seed=args.seed, device=device, verbose=1,
         )
 
+    save_freq = max(400_000 // args.n_envs, 1)
     callbacks = [
         CurriculumCallback(eval_every=20, window=50, promote_threshold=0.8, verbose=1),
         EntropyAnnealCallback(args.ent_coef, args.ent_coef_end, args.timesteps),
-        CheckpointCallback(
-            save_freq=max(400_000 // args.n_envs, 1),
-            save_path=str(out_dir / "ckpt"), name_prefix="rl",
-        ),
+        CheckpointCallback(save_freq=save_freq, save_path=str(out_dir / "ckpt"), name_prefix="rl"),
+        VecNormalizeSaveCallback(out_dir / "ckpt", save_freq),
         PolicyDiagnosticsCallback(batch_size=min(args.batch_size, 256)),
     ]
     model.learn(total_timesteps=args.timesteps, callback=callbacks, progress_bar=False)
 
     model.save(out_dir / "model_final")
+    if isinstance(env, VecNormalize):
+        env.save(str(out_dir / "vec_normalize.pkl"))
     config = dict(vars(cfg))
+    config["terrain"] = asdict(cfg.terrain)  # 嵌套 dataclass 需要显式转成 dict 才能 json 序列化
     config.update(
         actual_timesteps=int(model.num_timesteps),
         n_envs=args.n_envs,
         batch_size=args.batch_size,
         vec_env=args.vec_env,
         final_stage=int(env.get_attr("stage")[0]),
+        reward_norm=reward_norm,
+        cnn_width=args.cnn_width,
+        features_dim=args.features_dim,
+        hidden_width=args.hidden_width,
     )
     with open(out_dir / "config.json", "w", encoding="utf-8") as f:
         json.dump(config, f, ensure_ascii=False, indent=2)

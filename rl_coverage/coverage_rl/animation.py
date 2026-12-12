@@ -11,7 +11,7 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
-from matplotlib.colors import ListedColormap  # noqa: E402
+from matplotlib.colors import LightSource, ListedColormap  # noqa: E402
 from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
 from PIL import Image  # noqa: E402
@@ -40,7 +40,30 @@ class CoverageGifWriter:
         self.captured_steps: list[int] = []
         self._closed = False
         self._tmp = tempfile.TemporaryDirectory(prefix="coverage_gif_")
-        self._figure, self._axes = plt.subplots(figsize=(9.2, 7.2))
+        self._figure = plt.figure(figsize=(14.6, 7.2))
+        self._axes = self._figure.add_subplot(1, 2, 1)
+        self._ax3d = self._figure.add_subplot(1, 2, 2, projection="3d")
+        self._terrain = self._build_terrain_layers(env)
+
+    @staticmethod
+    def _build_terrain_layers(env) -> dict:
+        """一次性预计算静态地形图层：2D 底图的山体阴影、3D 面板的降采样网格。
+
+        地形在回合内不变，逐帧只重画动态元素（轨迹/无人机/光轴/足迹）。
+        """
+        d = env.d
+        step = max(1, int(max(env.nx, env.ny) // 67))
+        xs = (np.arange(0, env.nx, step) + 0.5) * d
+        ys = (np.arange(0, env.ny, step) + 0.5) * d
+        gx, gy = np.meshgrid(xs, ys, indexing="ij")
+        gz = env.h[::step, ::step]
+        shade = LightSource(azdeg=315, altdeg=45).shade(
+            env.h.T, cmap=plt.get_cmap("terrain"), blend_mode="soft",
+            vert_exag=1.2, dx=d, dy=d,
+        )
+        z_top = max(float(env.h.max()), float(getattr(env, "z_ref", 0.0)), 1.0) * 1.08
+        return dict(gx=gx, gy=gy, gz=gz, shade=shade, z_top=z_top,
+                    extent=(0, env.nx * d, 0, env.ny * d))
 
     def __enter__(self) -> "CoverageGifWriter":
         return self
@@ -96,8 +119,13 @@ class CoverageGifWriter:
                 image[sy, sx] = current
 
         ax.imshow(
+            self._terrain["shade"], origin="lower",
+            extent=self._terrain["extent"], interpolation="nearest", zorder=-1,
+        )
+        ax.imshow(
             image, origin="lower", extent=(0, env.nx * d, 0, env.ny * d),
             cmap=cmap, vmin=-0.5, vmax=5.5, interpolation="nearest", zorder=0,
+            alpha=0.82,
         )
         polygon = np.vstack([env.poly, env.poly[0]])
         ax.plot(polygon[:, 0], polygon[:, 1], color="black", lw=1.8,
@@ -148,9 +176,64 @@ class CoverageGifWriter:
             Line2D([0], [0], color="#d7301f", lw=1.5, label="UAV trajectory"),
             Line2D([0], [0], color="#6a3d9a", lw=1.6, label="Optical-axis direction"),
         ]
-        ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.01, 1.0),
-                  fontsize=8, frameon=True)
-        self._figure.subplots_adjust(left=0.09, right=0.69, bottom=0.10, top=0.84)
+        ax.legend(handles=handles, loc="upper left", fontsize=8,
+                  frameon=True, framealpha=0.9)
+        self._draw_terrain_panel()
+        self._figure.subplots_adjust(left=0.07, right=0.98, bottom=0.10, top=0.84,
+                                     wspace=0.15)
+
+    def _draw_terrain_panel(self) -> None:
+        """右侧面板：DEM 三维表面 + 3D 轨迹 + 无人机 + 光轴/足迹落点。"""
+        env = self.env
+        ax = self._ax3d
+        t3 = self._terrain
+        ax.clear()
+        ax.plot_surface(
+            t3["gx"], t3["gy"], t3["gz"], cmap="terrain", linewidth=0,
+            antialiased=False, alpha=0.96, zorder=1,
+        )
+        if env.traj:
+            xs = np.array([p["x"] for p in env.traj])
+            ys = np.array([p["y"] for p in env.traj])
+            ground = np.asarray(env.h_at(xs, ys), dtype=float)
+            if env.cfg.alt_mode == "asl":
+                zs = np.maximum(env.z_ref, ground + env.min_agl)
+            else:
+                zs = ground + env.cfg.H
+            ax.plot(xs, ys, zs, color="#d7301f", lw=1.4, zorder=5)
+            ax.scatter([xs[-1]], [ys[-1]], [zs[-1]], color="#d7301f", s=36,
+                       zorder=6)
+            last = env.traj[-1]
+            quad = env._footprint(
+                last["x"], last["y"], last["heading"], last["pitch"], last["yaw"]
+            )
+            if quad is not None and len(quad):
+                qground = np.asarray(env.h_at(quad[:, 0], quad[:, 1]),
+                                     dtype=float) + 1.0
+                qloop = np.vstack([quad, quad[0]])
+                qz = np.append(qground, qground[0])
+                ax.plot(qloop[:, 0], qloop[:, 1], qz, color="black", lw=1.2,
+                        zorder=6)
+                center = quad.mean(axis=0)
+                cground = float(np.asarray(
+                    env.h_at(center[0], center[1]), dtype=float)) + 1.0
+                ax.plot([xs[-1], center[0]], [ys[-1], center[1]],
+                        [zs[-1], cground], color="#6a3d9a", lw=1.6, zorder=6)
+        ax.set(
+            xlim=(0, env.nx * env.d), ylim=(0, env.ny * env.d),
+            zlim=(0.0, t3["z_top"]),
+        )
+        ax.view_init(elev=42, azim=-58)
+        ax.set_box_aspect((1.0, 1.0, 0.45))
+        ax.set_xticks([])
+        ax.set_yticks([])
+        ax.set_zlabel("altitude (m)", fontsize=8)
+        info = env._info()
+        ax.set_title(
+            f"DEM terrain ({env.cfg.alt_mode} mode)\n"
+            f"z={info['z_uav']:.0f} m  AGL={info['agl']:.0f} m",
+            fontsize=9,
+        )
 
     def close(self) -> None:
         if self._closed:

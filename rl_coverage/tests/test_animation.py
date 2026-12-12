@@ -69,6 +69,27 @@ def test_gif_max_frames_does_not_change_rollout_metrics(tmp_path) -> None:
         assert 2 <= image.n_frames <= 9
 
 
+def test_terrain_panel_draws_region_polygon_draped_on_ground(tmp_path) -> None:
+    """3D 面板在 steps=0（无轨迹）时也画出贴地的覆盖区域边框。"""
+    CoverageGifWriter = _animation_api()
+    env = CoverageEnv(EnvConfig(), stage=0, seed=0)
+    writer = CoverageGifWriter(env, tmp_path / "poly.gif", stride=1, fps=12)
+    try:
+        writer.capture()
+        closed = np.vstack([env.poly, env.poly[0]])
+        ground = np.asarray(env.h_at(closed[:, 0], closed[:, 1]), dtype=float) + 1.0
+        matches = [
+            line for line in writer._ax3d.lines
+            if len(line.get_data_3d()[0]) == len(closed)
+            and np.allclose(line.get_data_3d()[0], closed[:, 0])
+            and np.allclose(line.get_data_3d()[1], closed[:, 1])
+            and np.allclose(line.get_data_3d()[2], ground)
+        ]
+        assert matches, "3D 面板缺少贴地的覆盖区域边框线"
+    finally:
+        writer.close()
+
+
 def test_static_plot_matches_completed_scripted_rollout(tmp_path) -> None:
     env = CoverageEnv(EnvConfig(), stage=0, seed=0)
     info, traj = run_scripted_episode(

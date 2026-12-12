@@ -192,6 +192,13 @@ class CoverageGifWriter:
             t3["gx"], t3["gy"], t3["gz"], cmap="terrain", linewidth=0,
             antialiased=False, alpha=0.96, zorder=1,
         )
+        # 覆盖区域边框贴地投影（回合内不变，无轨迹时也绘制）
+        closed = np.vstack([env.poly, env.poly[0]])
+        pground = np.asarray(
+            env.h_at(closed[:, 0], closed[:, 1]), dtype=float
+        ) + 1.0
+        ax.plot(closed[:, 0], closed[:, 1], pground, color="black", lw=1.6,
+                ls=(0, (5, 3)), zorder=6)
         if env.traj:
             xs = np.array([p["x"] for p in env.traj])
             ys = np.array([p["y"] for p in env.traj])

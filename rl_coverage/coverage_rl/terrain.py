@@ -91,15 +91,18 @@ def _window_bounds(lon: float, lat: float, size_m: float) -> Tuple[float, float,
     return lon - hx, lat - hy, lon + hx, lat + hy
 
 
-def _scan_dem_center(dem: np.ndarray, m_per_px: float, cfg: TerrainConfig) -> Tuple[int, int, float]:
-    """在整幅 DEM 上扫一个数据完整、起伏最接近 target_relief_m 的窗口，返回像素中心 (r0, c0)。"""
+def _scan_dem_center(dem: np.ndarray, half_y: int, half_x: int, cfg: TerrainConfig) -> Tuple[int, int, float]:
+    """在整幅 DEM 上扫一个数据完整、起伏最接近 target_relief_m 的窗口，返回像素中心 (r0, c0)。
+
+    half_y / half_x 是窗口在行（纬度）/ 列（经度）方向上的半宽（像素）。地理坐标系 DEM 两个
+    方向的米/像素不同（经向随纬度收缩、纬向不收缩），必须分开传，窗口在米制下才是正方形。
+    """
     h, w = dem.shape
-    half = max(int(round(0.5 * cfg.world_size_m / m_per_px)), 2)
-    step = max(half // 2, 1)
+    step = max(min(half_y, half_x) // 2, 1)
     best = None
-    for r0 in range(half, h - half, step):
-        for c0 in range(half, w - half, step):
-            win = dem[r0 - half:r0 + half, c0 - half:c0 + half]
+    for r0 in range(half_y, h - half_y, step):
+        for c0 in range(half_x, w - half_x, step):
+            win = dem[r0 - half_y:r0 + half_y, c0 - half_x:c0 + half_x]
             if (win > 0.0).mean() < 0.999:
                 continue
             relief = float(win.max() - win.min())
@@ -185,7 +188,10 @@ def _synthetic(n: int, cell: float, cfg: TerrainConfig) -> np.ndarray:
 def build_terrain(cfg: TerrainConfig) -> Terrain:
     """按配置构建世界地形。"""
     n = int(round(cfg.world_size_m / cfg.cell_size))
-    key = hashlib.md5(json.dumps(asdict(cfg), sort_keys=True).encode("utf-8")).hexdigest()[:12]
+    # 缓存键不含 relief_scale：缓存统一存未缩放的原始高度，换缩放系数可复用同一份缓存
+    key_dict = asdict(cfg)
+    key_dict.pop("relief_scale")
+    key = hashlib.md5(json.dumps(key_dict, sort_keys=True).encode("utf-8")).hexdigest()[:12]
     cache_file = os.path.join(cfg.cache_dir, f"terrain_{key}.npy")
     meta: Dict = dict(mode=cfg.mode)
 
@@ -208,14 +214,23 @@ def build_terrain(cfg: TerrainConfig) -> Terrain:
             import rasterio
 
             with rasterio.open(path) as ds:
+                if ds.crs is None or not ds.crs.is_geographic:
+                    raise ValueError(
+                        f"DEM 需要地理坐标系（经纬度，如 EPSG:4326），实际为 {ds.crs}；"
+                        "米制投影请先重投影（如 gdalwarp -t_srs EPSG:4326）"
+                    )
+                if ds.transform.b != 0.0 or ds.transform.d != 0.0:
+                    raise ValueError("暂不支持带旋转的 DEM（transform 的 b/d 非零）")
                 dem = ds.read(1).astype(np.float32)
                 dem[~np.isfinite(dem)] = 0.0
-                # 每像素多少米：经向用纬度余弦修正
+                # 每像素多少米：经向随纬度余弦收缩，纬向不收缩（与 _window_bounds 的算法一致）
                 mid_lat = 0.5 * (ds.bounds.bottom + ds.bounds.top)
-                m_per_px = abs(ds.transform.a) * M_PER_DEG_LAT * math.cos(math.radians(mid_lat))
-                r0, c0, relief = _scan_dem_center(dem, m_per_px, cfg)
-                half = max(int(round(0.5 * cfg.world_size_m / m_per_px)), 2)
-                win = dem[r0 - half:r0 + half, c0 - half:c0 + half]
+                m_per_px_x = abs(ds.transform.a) * M_PER_DEG_LAT * math.cos(math.radians(mid_lat))
+                m_per_px_y = abs(ds.transform.e) * M_PER_DEG_LAT
+                half_x = max(int(round(0.5 * cfg.world_size_m / m_per_px_x)), 2)
+                half_y = max(int(round(0.5 * cfg.world_size_m / m_per_px_y)), 2)
+                r0, c0, relief = _scan_dem_center(dem, half_y, half_x, cfg)
+                win = dem[r0 - half_y:r0 + half_y, c0 - half_x:c0 + half_x]
                 win = np.where(win > 0.0, win, np.nan)
                 fill = float(np.nanmedian(win))
                 win = np.where(np.isfinite(win), win, fill)
@@ -223,18 +238,19 @@ def build_terrain(cfg: TerrainConfig) -> Terrain:
                 lon = float(ds.transform.c + (c0 + 0.5) * ds.transform.a)
                 lat = float(ds.transform.f + (r0 + 0.5) * ds.transform.e)
                 meta.update(dem_path=os.path.abspath(path), dem_center=(round(lon, 4), round(lat, 4)),
-                           dem_relief_m=round(relief, 1), dem_m_per_px=round(m_per_px, 1))
+                           dem_relief_m=round(relief, 1),
+                           dem_m_per_px_x=round(m_per_px_x, 1), dem_m_per_px_y=round(m_per_px_y, 1),
+                           dem_window_m=(round(2 * half_x * m_per_px_x), round(2 * half_y * m_per_px_y)))
 
     h = np.asarray(h, dtype=np.float32)
     h = h - float(h.min())
-    if cfg.relief_scale != 1.0:
-        h = h * float(cfg.relief_scale)
-    meta.update(relief_m=round(float(h.max() - h.min()), 1), size_m=n * cfg.cell_size)
-
     if cfg.cache and cfg.mode != "flat" and not os.path.exists(cache_file):
-        try:
+        try:  # 缓存未缩放原始高度；relief_scale 只在线下应用，缓存命中时不会重复缩放
             os.makedirs(cfg.cache_dir, exist_ok=True)
             np.save(cache_file, h.astype(np.float32))
         except OSError:
             pass
+    if cfg.relief_scale != 1.0:
+        h = h * float(cfg.relief_scale)
+    meta.update(relief_m=round(float(h.max() - h.min()), 1), size_m=n * cfg.cell_size)
     return Terrain(h, cfg.cell_size, meta)

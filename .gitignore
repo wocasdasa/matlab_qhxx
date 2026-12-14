@@ -1,2 +1,5 @@
 .claude/
 .superpowers/
+
+# DEM 地形数据（体积大不入库，本地保留）
+/data/

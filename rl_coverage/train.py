@@ -46,6 +46,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--cnn-width", type=int, default=24, help="局部图/全局图卷积第一层通道数（旧结构为 16）")
     p.add_argument("--features-dim", type=int, default=384, help="编码器输出特征维度（旧结构为 256）")
     p.add_argument("--hidden-width", type=int, default=256, help="策略头与价值头的隐藏层宽度（旧结构为 128）")
+    p.add_argument("--bc-init", type=str, default=None,
+                   help="bc_model.zip 路径：BC 蒸馏权重初始化（新流程，非 --resume 续训）")
     p.add_argument("--vec-env", choices=("dummy", "subproc"), default="dummy")
     p.add_argument("--no-gimbal", action="store_true", help="基线：云台锁定向下，步长取重叠上限")
     p.add_argument("--fixed-step", type=float, default=None, help="基线：固定步长时间 (s)")
@@ -128,6 +130,21 @@ class EntropyAnnealCallback(BaseCallback):
         return True
 
 
+def apply_bc_init(model, bc_zip_path: str) -> None:
+    """r5 BC 蒸馏第 3 步：把 bc_model.zip 的策略权重搬进全新 MaskablePPO。
+
+    set_parameters 会连 BC 的 Adam 状态与学习率一并搬来——这里清空优化器
+    状态并重置 lr 为 PPO 的 1e-4，保证"权重来自 BC、优化器全新"的初始化语义
+    （区别于 --resume 续训；VecNormalize 统计由 env 侧全新累计）。
+    """
+    model.set_parameters(bc_zip_path, exact_match=True, device=model.device)
+    from collections import defaultdict
+
+    model.policy.optimizer.state = defaultdict(dict)
+    for group in model.policy.optimizer.param_groups:
+        group["lr"] = float(model.lr_schedule(1))
+
+
 def main() -> None:
     args = parse_args()
     out_dir = Path(args.out_dir)
@@ -205,12 +222,18 @@ def main() -> None:
         model.batch_size = args.batch_size
     else:
         model = MaskablePPO(
-            "MlpPolicy", env, learning_rate=3e-4, n_steps=1024,
+            "MlpPolicy", env,
+            learning_rate=1e-4 if args.bc_init else 3e-4,
+            n_steps=1024,
             batch_size=args.batch_size, n_epochs=10, gamma=0.99, gae_lambda=0.95,
             clip_range=0.2, ent_coef=args.ent_coef, vf_coef=0.5, max_grad_norm=0.5,
             policy_kwargs=policy_kwargs, tensorboard_log=tb_log,
             seed=args.seed, device=device, verbose=1,
         )
+        if args.bc_init:
+            apply_bc_init(model, args.bc_init)
+            print(f"[train] BC 初始化权重来自 {args.bc_init}（新流程，lr=1e-4）",
+                  flush=True)
 
     save_freq = max(400_000 // args.n_envs, 1)
     callbacks = [

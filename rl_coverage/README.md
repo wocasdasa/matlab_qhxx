@@ -163,6 +163,30 @@ python experiment_gimbal_grid.py          # 单个足迹最多能覆盖多少 re
 旧细档模型的 `config.json` 里没有步长字段，复评时按 3°/5° 还原（`EnvConfig.from_saved_config`），
 所以旧的 31968 动作模型仍能正常评估；新训练会把步长写进 `config.json`。
 
+## BC 蒸馏 + PPO（r5 管线：学 CPP 基线的航线结构）
+
+三步管线：CPP 示范采集 → 行为克隆预训练 → PPO 微调（奖励/动力学/动作空间不变，只换初始化）。
+
+```bash
+# 1. 示范采集：SweepPolicy(area=region, sweep_gimbal=True) 跑 stage0-4，
+#    逐步落 obs/action/mask/done npz 分片 + manifest（train/val 种子隔离，全种子入库可复现）
+python collect_demos.py --config outputs/r4_细档5x15_dem_新奖励_20M/config.json \
+    --stages 0,1,2,3,4 --train-per-stage 32 --val-per-stage 8 --out-dir outputs/r5_demos
+
+# 2. BC 预训练：网络与 train.py policy_kwargs 逐位一致，masked CE，
+#    逐 epoch 输出 val 精确匹配 + dist/lat/pitch/yaw 四因子准确率
+python bc_pretrain.py --demos-dir outputs/r5_demos --out-dir outputs/r5_bc \
+    --epochs 8 --batch 2048 --device cuda
+
+# 3. PPO 微调：bc_model.zip 只当权重初始化（优化器/lr=1e-4/VecNormalize 全新；
+#    与 --resume 续训语义不同）。旗标必须与示范 config 一致（fine + obs-feedback）
+CUDA_VISIBLE_DEVICES=0 python train.py --bc-init outputs/r5_bc/bc_model.zip \
+    --gimbal-grid fine --obs-feedback --vec-env subproc --batch-size 1024 \
+    --timesteps 50000000 --n-envs 32 --out-dir outputs/r5_fine_bc50M --seed 5
+```
+
+管线测试：`tests/test_bc_pipeline.py`（示范格式/导出兼容/学习信号/初始化语义）。
+
 ## 基准解（不训练）
 
 基准值固化在 `coverage_rl/benchmarks.py`，来源是 `greedy_benchmark.py` 在同一环境、同一奖励、同一动作空间下的实测，

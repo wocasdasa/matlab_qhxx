@@ -28,7 +28,7 @@ class SweepPolicy:
     """
 
     def __init__(self, env: CoverageEnv, sweep_gimbal: bool, area: str = "region",
-                 edge_margin: Optional[float] = None):
+                 edge_margin: Optional[float] = None, orientations: Optional[int] = None):
         if area not in ("region", "world"):
             raise ValueError(f"area 必须是 'region' 或 'world'，实际为 {area!r}")
         self.env = env
@@ -52,82 +52,79 @@ class SweepPolicy:
         d = env.d
         margin = c.R_min if edge_margin is None else float(edge_margin)  # 端点外扩余量
         if area == "region":
-            occ = env.required  # (nx, ny)，x-major
-            if not bool(occ.any()):
+            if not bool(env.required.any()):
                 raise ValueError("required 为空，无法规划区域扫描航线")
-            # 遍历轴 = 航线飞行方向；span 轴 = 航线排布方向。long_x 时航线
-            # 沿 x 飞、按 y 分带，遍历轴对应 occ 的 axis0（x）。
-            trav = occ if long_x else occ.T  # (遍历轴, span 轴)
-            span_idx = np.flatnonzero(trav.any(axis=0))
-            s_lo = float(span_idx[0] * d)
-            s_hi = float((span_idx[-1] + 1) * d)
+            ix, iy = np.nonzero(env.required)
+            centers = np.stack([(ix + 0.5) * d, (iy + 0.5) * d], axis=1)
+            n_orient = 12 if orientations is None else int(orientations)
         else:
-            trav = None
-            s_lo, s_hi = 0.0, span
-        legs = []
-        direction = 1
-        for off in passes:
-            y = first + off
-            limit = (min(s_hi + spacing / 2.0 + margin, span + env.w / 2.0)
-                     if area == "region" else span + env.w / 2.0)
-            while y < limit:
-                if area == "region":
-                    if y < s_lo - spacing / 2.0:
-                        y += spacing
-                        continue
-                    band_lo = max(y - spacing / 2.0, 0.0)
-                    band_hi = min(y + spacing / 2.0, trav.shape[0] * d)
-                    # 覆盖带内（格心落于 [band_lo, band_hi)）的 required 格列范围
-                    i0 = int(math.ceil(band_lo / d - 0.5))
-                    i1 = max(int(math.ceil(band_hi / d - 0.5)), i0 + 1)
-                    cols = np.flatnonzero(trav[:, i0:i1].any(axis=1))
-                    if cols.size == 0:
-                        # 紧邻 required 范围外侧的 flank 航道保留（斜视几何
-                        # 需要从区域外拍摄边缘/遮挡格），更远的空带跳过
-                        flank = (s_lo - spacing / 2.0 - margin <= y < s_lo) or (
-                            s_hi <= y < s_hi + spacing / 2.0 + margin
-                        )
-                        if not flank:
-                            y += spacing
-                            continue
-                        cols = np.flatnonzero(trav.any(axis=1))
-                        if cols.size == 0:
-                            y += spacing
-                            continue
-                    a = max(float(cols[0] * d) - margin, 0.0)
-                    b = min(float((cols[-1] + 1) * d) + margin, trav.shape[0] * d)
-                    if b - a < 2.0 * env.delta:  # 极窄区域保底：至少能排一个步长的航线
-                        mid = 0.5 * (cols[0] + cols[-1] + 1) * d
-                        a = max(mid - env.delta, 0.0)
-                        b = min(mid + env.delta, trav.shape[0] * d)
+            centers = None
+            n_orient = 1
+        if area == "region":
+            # 方向优化 boustrophedon CPP：多朝向建线、代价（总航程 + 转弯
+            # U 型成本 + 进场距离）择优。单朝向时保持历史口径（世界长轴）。
+            self._passes = passes
+            self._first = first
+            self._spacing = spacing
+            best = None
+            thetas = np.linspace(0.0, math.pi, max(1, n_orient), endpoint=False)
+            for theta in thetas:
+                theta = float(theta)
+                if n_orient == 1:
+                    frame_long = long_x
                 else:
+                    ct_, st_ = math.cos(theta), math.sin(theta)
+                    px_ = ct_ * centers[:, 0] + st_ * centers[:, 1]
+                    py_ = -st_ * centers[:, 0] + ct_ * centers[:, 1]
+                    frame_long = (px_.max() - px_.min()) >= (py_.max() - py_.min())
+                lanes_t = self._build_frame_lanes(
+                    centers, theta, frame_long, along_margin=margin, micro=False)
+                if not lanes_t:
+                    continue
+                cost_t = (sum(float(np.linalg.norm(e - s)) for s, e in lanes_t)
+                          + max(len(lanes_t) - 1, 0) * math.pi * c.R_min
+                          + float(np.linalg.norm(np.asarray(env.pos, dtype=float)
+                                                 - lanes_t[0][0])))
+                if best is None or cost_t < best[0]:
+                    best = (cost_t, theta, frame_long, lanes_t)
+            if best is None:
+                raise RuntimeError("区域扫描未规划出任何航线，请检查 required 与 area 设置")
+            _, theta, frame_long, legs = best
+        else:
+            theta, frame_long = 0.0, long_x
+            legs = []
+            direction = 1
+            for off in passes:
+                y = first + off
+                while y < span + env.w / 2.0:
                     a, b = 0.0, (W if long_x else Hh)
-                if long_x:
-                    legs.append((np.array([a, y]), np.array([b, y])) if direction > 0
-                                else (np.array([b, y]), np.array([a, y])))
-                else:
-                    legs.append((np.array([y, a]), np.array([y, b])) if direction > 0
-                                else (np.array([y, b]), np.array([y, a])))
-                direction *= -1
-                y += spacing
-        if not legs:
-            raise RuntimeError("区域扫描未规划出任何航线，请检查 required 与 area 设置")
+                    if long_x:
+                        legs.append((np.array([a, y]), np.array([b, y])) if direction > 0
+                                    else (np.array([b, y]), np.array([a, y])))
+                    else:
+                        legs.append((np.array([y, a]), np.array([y, b])) if direction > 0
+                                    else (np.array([y, b]), np.array([y, a])))
+                    direction *= -1
+                    y += spacing
+            if not legs:
+                raise RuntimeError("区域扫描未规划出任何航线，请检查 required 与 area 设置")
         self.legs = legs
         self.leg_idx = 0
         self.started = False
-        # 微航线（补漏）复用主扫描的排布几何
+        # 微航线（补漏）复用主扫描的排布几何（含所选朝向）
         self._passes = passes
         self._first = first
         self._spacing = spacing
-        self._long_x = long_x
+        self._long_x = frame_long
+        self._theta = theta
+        self._cos_t = math.cos(theta)
+        self._sin_t = math.sin(theta)
         # 阶段 2（补漏）：裁剪扫描一遍后若仍有漏格（山地阴影口袋），把剩余
         # 格簇当作小区域重建局部往返微航线，端点外扩 1000m——长直线 + 每遍
-        # 重新进场的相位差让固定 yaw 序列扫中主航线拍不到的格（与 edge_margin
-        # 探针验证的机制一致）。不重启 mop-up 时为零开销（一遍扫净就不进入）。
+        # 重新进场的相位差让固定 yaw 序列扫中主航线拍不到的格。
         if area == "region":
-            ix, iy = np.nonzero(env.required)
             self._cell_ix, self._cell_iy = ix, iy
-            self._cell_xy = np.stack([(ix + 0.5) * d, (iy + 0.5) * d], axis=1)
+            self._cell_xy = centers
         else:
             self._cell_ix = self._cell_iy = self._cell_xy = None
         self._mopup_margin = min(1000.0, max(W, Hh) / 4.0)
@@ -150,53 +147,112 @@ class SweepPolicy:
             (self.env.covered[self._cell_ix, self._cell_iy] == 0).any()
         )
 
-    def _build_mopup_lanes(self) -> list:
-        """对剩余未覆盖格重建局部往返微航线。
+    def _build_frame_lanes(self, cells: np.ndarray, theta: float, frame_long: bool,
+                           along_margin: float, micro: bool) -> list:
+        """在 (-θ) 旋转帧内做带状排布（方向优化 boustrophedon），返回世界系航线。
 
-        排布几何（passes/first/spacing）与主扫描完全一致（nadir 多遍交错、
-        sweep 带宽重叠均保留），只是横跨范围缩到剩余簇包围盒、沿飞行轴
-        端点外扩 mopup_margin。
+        micro=False：主扫描——逐带裁剪到带内格范围 ± along_margin、空带跳过、
+          紧邻区域外的 flank 带保留（斜视拍摄位）、排布轴上限允许 span+w/2 外伸。
+        micro=True：补漏微航线——整簇包围盒 ± along_margin、排布轴外伸 w/2。
+        端点旋转回世界系后夹到 env.bounds（合法活动范围）内。
         """
         env = self.env
-        d = env.d
-        W, Hh = env.nx * d, env.ny * d
-        mask = env.covered[self._cell_ix, self._cell_iy] == 0
-        xy = self._cell_xy[mask]
-        if not len(xy):
+        bx0, bx1, by0, by1 = env.bounds
+        if cells is None or len(cells) == 0:
             return []
-        m = self._mopup_margin
-        along_hi_lim = W if self._long_x else Hh
-        # 排布轴与主扫描一致地允许半幅宽外伸：世界边缘的格行需要伸出
-        # 边界外的航线才够得着（主扫描 limit 即 span + env.w/2）
-        track_lo_lim = -env.w / 2.0
-        track_hi_lim = (Hh if self._long_x else W) + env.w / 2.0
-        if self._long_x:
-            l_lo = max(float(xy[:, 0].min()) - m, 0.0)
-            l_hi = min(float(xy[:, 0].max()) + m, along_hi_lim)
-            t_lo = max(float(xy[:, 1].min()) - m, track_lo_lim)
-            t_hi = min(float(xy[:, 1].max()) + m, track_hi_lim)
+        ct, st = math.cos(theta), math.sin(theta)
+        px = ct * cells[:, 0] + st * cells[:, 1]
+        py = -st * cells[:, 0] + ct * cells[:, 1]
+        along, track = (px, py) if frame_long else (py, px)
+        # 世界系 bounds 四角旋转进帧内取范围——旋转/翻转后坐标轴不再与世界
+        # 对齐，直接用原始 bounds 会把区域裁错（θ=90° 时 along 是取负的 x）
+        corners = np.array([[bx0, by0], [bx1, by0], [bx1, by1], [bx0, by1]], float)
+        cx_ = ct * corners[:, 0] + st * corners[:, 1]
+        cy_ = -st * corners[:, 0] + ct * corners[:, 1]
+        if frame_long:
+            a_lim = (float(cx_.min()), float(cx_.max()))
+            t_lo_lim, t_hi_lim = float(cy_.min()), float(cy_.max())
         else:
-            l_lo = max(float(xy[:, 1].min()) - m, 0.0)
-            l_hi = min(float(xy[:, 1].max()) + m, along_hi_lim)
-            t_lo = max(float(xy[:, 0].min()) - m, track_lo_lim)
-            t_hi = min(float(xy[:, 0].max()) + m, track_hi_lim)
+            a_lim = (float(cy_.min()), float(cy_.max()))
+            t_lo_lim, t_hi_lim = float(cx_.min()), float(cx_.max())
+        # 排布轴外伸半幅宽：世界边缘的格行需要伸出边界外的航线才够得着
+        t_lo_lim -= env.w / 2.0
+        t_hi_lim += env.w / 2.0
+        half = self._spacing / 2.0
+        a_lo = float(along.min()) - along_margin
+        a_hi = float(along.max()) + along_margin
+        t_lo_cell = float(track.min())
+        t_hi_cell = float(track.max())
         lanes = []
         direction = 1
         for off in self._passes:
-            t = self._first + off
-            while t <= t_hi + 1e-9:
-                if t >= t_lo - self._spacing / 2.0:
-                    a = np.array([l_lo, t]) if self._long_x else np.array([t, l_lo])
-                    b = np.array([l_hi, t]) if self._long_x else np.array([t, l_hi])
-                    lanes.append((a, b) if direction > 0 else (b, a))
+            t0 = self._first + off
+            # 旋转帧内格心 track 坐标可为负：网格需下探覆盖 [t_lo_cell, …]
+            # （轴对齐 θ=0 时 t_lo_cell≥0，下探的线被 t<t_lo_cell-half 过滤，
+            # 行为与历史口径一致）
+            shift = math.ceil((t0 - (t_lo_cell - half)) / self._spacing)
+            t = t0 - max(shift, 0) * self._spacing
+            if micro:
+                t_top = min(t_hi_cell + self._mopup_margin, t_hi_lim)
+            else:
+                t_top = min(t_hi_cell + half + along_margin, t_hi_lim)
+            while t <= t_top + 1e-9:
+                if t < t_lo_cell - half:
+                    t += self._spacing
+                    continue
+                if micro:
+                    a0 = max(a_lo, a_lim[0])
+                    a1 = min(a_hi, a_lim[1])
+                else:
+                    in_band = (track >= t - half) & (track < t + half)
+                    if in_band.any():
+                        cols = along[in_band]
+                        a0 = max(float(cols.min()) - along_margin, a_lim[0])
+                        a1 = min(float(cols.max()) + along_margin, a_lim[1])
+                    else:
+                        # flank：紧邻 required 范围外侧的带保留（斜视拍摄位）
+                        near_lo = t_lo_cell - half <= t < t_lo_cell
+                        near_hi = t_hi_cell < t <= t_hi_cell + half
+                        if not (near_lo or near_hi):
+                            t += self._spacing
+                            continue
+                        a0 = max(a_lo, a_lim[0])
+                        a1 = min(a_hi, a_lim[1])
+                    if a1 - a0 < 2.0 * env.delta:  # 极窄区域保底
+                        mid = 0.5 * (a0 + a1)
+                        a0 = max(mid - env.delta, a_lim[0])
+                        a1 = min(mid + env.delta, a_lim[1])
+                if a1 > a0:
+                    pa = np.array([a0, t]) if frame_long else np.array([t, a0])
+                    pb = np.array([a1, t]) if frame_long else np.array([t, a1])
+                    wa = np.array([ct * pa[0] - st * pa[1], st * pa[0] + ct * pa[1]])
+                    wb = np.array([ct * pb[0] - st * pb[1], st * pb[0] + ct * pb[1]])
+                    # 夹到世界正方形 ± 半幅宽：覆盖世界边缘格所需的外伸上限，
+                    # 同时给转弯过冲留出不到 bounds 的余量（贴 bounds 会 OOB）
+                    ov = env.w / 2.0
+                    wx0, wx1 = -ov, env.nx * env.d + ov
+                    wy0, wy1 = -ov, env.ny * env.d + ov
+                    wa[0] = min(max(wa[0], wx0), wx1)
+                    wa[1] = min(max(wa[1], wy0), wy1)
+                    wb[0] = min(max(wb[0], wx0), wx1)
+                    wb[1] = min(max(wb[1], wy0), wy1)
+                    lanes.append((wa, wb) if direction > 0 else (wb, wa))
                     direction *= -1
                 t += self._spacing
-        if not lanes:  # 排布轴过窄时保底一条中线
-            mid = 0.5 * (t_lo + t_hi)
-            a = np.array([l_lo, mid]) if self._long_x else np.array([mid, l_lo])
-            b = np.array([l_hi, mid]) if self._long_x else np.array([mid, l_hi])
-            lanes.append((a, b))
         return lanes
+
+    def _build_mopup_lanes(self) -> list:
+        """对剩余未覆盖格重建局部微航线（主扫描同款几何与朝向）。"""
+        if self._cell_xy is None:
+            return []
+        mask = self.env.covered[self._cell_ix, self._cell_iy] == 0
+        cells = self._cell_xy[mask]
+        if not len(cells):
+            return []
+        return self._build_frame_lanes(
+            cells, self._theta, self._long_x,
+            along_margin=self._mopup_margin, micro=True,
+        )
 
     def _mopup_lane_target(self) -> np.ndarray:
         """微航线跟踪：同主航线逻辑；扫完一遍仍有漏格则按当前剩余重建。"""

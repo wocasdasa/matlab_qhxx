@@ -21,6 +21,55 @@ def _make_env(seed: int = 0) -> CoverageEnv:
     return env
 
 
+def test_orientation_search_aligns_lanes_with_long_axis() -> None:
+    """方向优化 CPP：细长区域应选出沿长轴飞的朝向（航线以该轴为主向）。"""
+    env = _make_env()
+    env.required[:] = False
+    env.required[10:14, 2:22] = True  # 竖长条（x 窄 y 长）
+    policy = SweepPolicy(env, sweep_gimbal=True)
+    assert policy.legs, "应规划出航线"
+    vertical = sum(
+        1 for s, e in policy.legs if abs(e[1] - s[1]) >= abs(e[0] - s[0])
+    )
+    assert vertical >= len(policy.legs) * 0.8, (
+        f"细长区域应沿长轴飞：{vertical}/{len(policy.legs)} 条竖直"
+    )
+
+
+def test_orientation_lanes_stay_within_bounds() -> None:
+    """方向优化 CPP：任意朝向下航线端点都必须落在环境合法活动范围内。"""
+    for seed in (0, 3, 7):
+        env = CoverageEnv(EnvConfig(), stage=0, seed=seed)
+        env.reset(seed=seed)
+        policy = SweepPolicy(env, sweep_gimbal=True)
+        x0, x1, y0, y1 = env.bounds
+        for s, e in policy.legs:
+            for px, py in (s, e):
+                assert x0 - 1e-9 <= px <= x1 + 1e-9, (seed, px, py)
+                assert y0 - 1e-9 <= py <= y1 + 1e-9, (seed, px, py)
+
+
+@pytest.mark.parametrize("sweep_gimbal", [False, True])
+def test_orientation_default_covers_fragmented_region(sweep_gimbal: bool) -> None:
+    """默认（朝向搜索）端到端：碎片化区域仍全覆盖。"""
+    env = CoverageEnv(EnvConfig(terrain=TerrainConfig(mode="flat")), stage=0, seed=3)
+    env.reset(seed=3)
+    env.required[:] = False
+    env.required[2:6, 3:9] = True
+    env.required[16:21, 12:19] = True
+    env.n_required = int(env.required.sum())
+
+    policy = SweepPolicy(env, sweep_gimbal=sweep_gimbal)
+    for _ in range(20000):
+        action = policy.act()
+        _obs, _reward, _term, _trunc, info = env.step(action)
+        if info["coverage_fraction"] >= 1.0:
+            break
+    assert info["coverage_fraction"] == pytest.approx(1.0), (
+        sweep_gimbal, info["coverage_fraction"], info["steps"]
+    )
+
+
 @pytest.mark.parametrize("sweep_gimbal", [False, True])
 def test_region_mode_legs_stay_within_required_bbox(sweep_gimbal: bool) -> None:
     env = _make_env()
@@ -28,7 +77,7 @@ def test_region_mode_legs_stay_within_required_bbox(sweep_gimbal: bool) -> None:
     env.required[:] = False
     env.required[6:14, 5:20] = True  # x∈[6,14)、y∈[5,20) 格
 
-    policy = SweepPolicy(env, sweep_gimbal=sweep_gimbal)
+    policy = SweepPolicy(env, sweep_gimbal=sweep_gimbal, orientations=1)
     tol = 2.0 * env.cfg.R_min  # 端点只允许转弯余量级的外扩
     x_lo, x_hi = 6 * d - tol, 14 * d + tol
     y_lo, y_hi = 5 * d - tol, 20 * d + tol
@@ -46,7 +95,7 @@ def test_region_mode_skips_bands_without_required_cells(sweep_gimbal: bool) -> N
     env.required[:] = False
     env.required[4:12, 8:11] = True  # 只占中部窄条，其余全是空带
 
-    policy = SweepPolicy(env, sweep_gimbal=sweep_gimbal)
+    policy = SweepPolicy(env, sweep_gimbal=sweep_gimbal, orientations=1)
     ys = sorted({float(p[1]) for leg in policy.legs for p in leg})
     assert ys, "应至少有一条航线"
     band = env.w + 2.0 * env.cfg.H * float(np.tan(env.theta_max))
@@ -73,7 +122,7 @@ def test_region_mode_reduces_total_leg_length() -> None:
     env.required[:] = False
     env.required[6:14, 5:20] = True
 
-    region = SweepPolicy(env, sweep_gimbal=True)
+    region = SweepPolicy(env, sweep_gimbal=True, orientations=1)
     world = SweepPolicy(env, sweep_gimbal=True, area="world")
     total = lambda legs: sum(float(np.linalg.norm(e - s)) for s, e in legs)
     assert total(region.legs) < 0.9 * total(world.legs)
@@ -86,7 +135,7 @@ def test_mopup_lanes_cover_leftover_cells(sweep_gimbal: bool) -> None:
     env = _make_env()
     env.required[:] = False
     env.required[10:16, 8:14] = True
-    policy = SweepPolicy(env, sweep_gimbal=sweep_gimbal)
+    policy = SweepPolicy(env, sweep_gimbal=sweep_gimbal, orientations=1)
 
     ix, iy = policy._cell_ix, policy._cell_iy
     env.covered[ix, iy] = 1
@@ -152,7 +201,7 @@ def test_mopup_lanes_reach_world_edge_row() -> None:
     env = CoverageEnv(EnvConfig(terrain=TerrainConfig(mode="flat")), stage=0, seed=0)
     env.stages[0] = {**env.stages[0], "nx": 39, "ny": 40}
     env.reset(seed=0)
-    policy = SweepPolicy(env, sweep_gimbal=False)
+    policy = SweepPolicy(env, sweep_gimbal=False, orientations=1)
     assert not policy._long_x
 
     ix, iy = policy._cell_ix, policy._cell_iy

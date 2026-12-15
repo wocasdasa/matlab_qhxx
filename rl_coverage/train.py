@@ -145,6 +145,46 @@ def apply_bc_init(model, bc_zip_path: str) -> None:
         group["lr"] = float(model.lr_schedule(1))
 
 
+class DiagnosticsCallback(BaseCallback):
+    """逐 rollout 窗口记录回合终止诊断：成功局均飞行时间/出界率/超时率。
+
+    数据来自窗口内每个回合结束的 env info（termination_reason/time/is_success），
+    通过 logger.record 进 SB3 迭代表，供日志解析画图。
+    """
+
+    def __init__(self, verbose: int = 0) -> None:
+        super().__init__(verbose)
+        self._times: list[float] = []
+        self._oob = 0
+        self._timeout = 0
+        self._episodes = 0
+
+    def _on_step(self) -> bool:
+        dones = self.locals.get("dones", ())
+        infos = self.locals.get("infos", ())
+        for done, info in zip(dones, infos):
+            if not done:
+                continue
+            self._episodes += 1
+            reason = info.get("termination_reason", "")
+            if reason == "out_of_bounds":
+                self._oob += 1
+            elif reason == "timeout":
+                self._timeout += 1
+            if info.get("is_success") and "time" in info:
+                self._times.append(float(info["time"]))
+        return True
+
+    def _on_rollout_end(self) -> None:
+        if self._episodes:
+            self.logger.record("diag/success_time_mean",
+                               float(np.mean(self._times)) if self._times else 0.0)
+            self.logger.record("diag/oob_rate", self._oob / self._episodes)
+            self.logger.record("diag/timeout_rate", self._timeout / self._episodes)
+        self._times.clear()
+        self._oob = self._timeout = self._episodes = 0
+
+
 def main() -> None:
     args = parse_args()
     out_dir = Path(args.out_dir)
@@ -242,6 +282,7 @@ def main() -> None:
         CheckpointCallback(save_freq=save_freq, save_path=str(out_dir / "ckpt"), name_prefix="rl"),
         VecNormalizeSaveCallback(out_dir / "ckpt", save_freq),
         PolicyDiagnosticsCallback(batch_size=min(args.batch_size, 256)),
+        DiagnosticsCallback(),
     ]
     model.learn(total_timesteps=args.timesteps, callback=callbacks, progress_bar=False)
 

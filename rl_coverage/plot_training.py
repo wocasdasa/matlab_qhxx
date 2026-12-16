@@ -21,8 +21,8 @@ import numpy as np  # noqa: E402
 
 ROW = re.compile(r"\|\s+(\w+/\w+|\w+)\s+\|\s+([-\d.eE+]+)\s+\|")
 CURR = re.compile(r"curriculum\] episodes=(\d+) success=([\d.]+).*stage (\d+)")
-SERIES = ("success_rate", "ep_rew_mean", "ep_len_mean", "diag/success_time_mean",
-          "diag/oob_rate", "diag/timeout_rate", "value_loss", "approx_kl",
+SERIES = ("success_rate", "ep_rew_mean", "ep_len_mean", "success_time_mean",
+          "oob_rate", "timeout_rate", "value_loss", "approx_kl",
           "clip_fraction", "entropy_loss")
 BLUE, RED, ORANGE, GREY = "#2b6cb0", "#c0392b", "#e67e22", "#999999"
 
@@ -102,7 +102,7 @@ def main() -> None:
 
     # 图 2: 成功局均飞行时间
     fig, ax = plt.subplots(figsize=(8, 4))
-    line_chart(ax, steps, series["diag/success_time_mean"], RED,
+    line_chart(ax, steps, series["success_time_mean"], RED,
                "success_time_mean")
     mark_stages(ax, steps, breaks, stages)
     ax.set_ylabel("mean flight time of successful episodes (s)")
@@ -114,8 +114,8 @@ def main() -> None:
 
     # 图 3: 出界率 / 超时率
     fig, ax = plt.subplots(figsize=(8, 4))
-    line_chart(ax, steps, series["diag/oob_rate"], RED, "out_of_bounds")
-    line_chart(ax, steps, series["diag/timeout_rate"], ORANGE, "timeout")
+    line_chart(ax, steps, series["oob_rate"], RED, "out_of_bounds")
+    line_chart(ax, steps, series["timeout_rate"], ORANGE, "timeout")
     mark_stages(ax, steps, breaks, stages)
     ax.set_ylabel("rate per rollout window")
     ax.set_xlabel("training steps")
@@ -141,8 +141,8 @@ def main() -> None:
     plt.close(fig)
 
     print(f"parsed {len(steps)} iterations from {len(args.logs)} log(s) -> {out}")
-    for k in ("success_rate", "diag/success_time_mean", "diag/oob_rate",
-              "diag/timeout_rate"):
+    for k in ("success_rate", "success_time_mean", "oob_rate",
+              "timeout_rate"):
         vals = [v for v in series[k] if not np.isnan(v)]
         tail = f", last={vals[-1]:.4f}" if vals else " (no data yet)"
         print(f"  {k}: {len(vals)} points{tail}")

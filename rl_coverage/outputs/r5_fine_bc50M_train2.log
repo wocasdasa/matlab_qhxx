@@ -1,0 +1,37 @@
+[train] device=cuda envs=32 timesteps=40400000 grid=fine actions=7020 batch_size=1024 vec_env=subproc lock_gimbal=False fixed_step_time=None ent_coef=0.01->0.001 reward_norm=True backbone=cnn24/feat384/hidden256 min_step=20.0m recovery=0.7s terrain=dem(obs_ch=3) relief_target=800.0m alt_mode=asl slope_gsd=True cov_target=0.8->1.0 w_cov=100.0 w_time=40.0/T_ref bonus=50.0(含完成奖 15.0) oob=-20.0 settle=False obs_fb=True
+----------------------------------------
+| diagnostics/              |          |
+|    effective_action_count | 7.02e+03 |
+|    policy_entropy         | 8.31     |
+|    valid_action_count     | 7.02e+03 |
+| time/                     |          |
+|    fps                    | 1100     |
+|    iterations             | 1        |
+|    time_elapsed           | 29       |
+|    total_timesteps        | 32768    |
+----------------------------------------
+Traceback (most recent call last):
+  File "/home/user123/lhh_ws/matlab_qhxx/.claude/worktrees/gsd-gimbal-gif/rl_coverage/train.py", line 312, in <module>
+    main()
+    ~~~~^^
+  File "/home/user123/lhh_ws/matlab_qhxx/.claude/worktrees/gsd-gimbal-gif/rl_coverage/train.py", line 287, in main
+    model.learn(total_timesteps=args.timesteps, callback=callbacks, progress_bar=False)
+    ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/user123/lhh_ws/matlab_qhxx/.claude/worktrees/gsd-gimbal-gif/rl_coverage/.venv/lib/python3.13/site-packages/sb3_contrib/ppo_mask/ppo_mask.py", line 453, in learn
+    continue_training = self.collect_rollouts(self.env, callback, self.rollout_buffer, self.n_steps, use_masking)
+  File "/home/user123/lhh_ws/matlab_qhxx/.claude/worktrees/gsd-gimbal-gif/rl_coverage/.venv/lib/python3.13/site-packages/sb3_contrib/ppo_mask/ppo_mask.py", line 282, in collect_rollouts
+    callback.on_rollout_end()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/user123/lhh_ws/matlab_qhxx/.claude/worktrees/gsd-gimbal-gif/rl_coverage/.venv/lib/python3.13/site-packages/stable_baselines3/common/callbacks.py", line 124, in on_rollout_end
+    self._on_rollout_end()
+    ~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/user123/lhh_ws/matlab_qhxx/.claude/worktrees/gsd-gimbal-gif/rl_coverage/.venv/lib/python3.13/site-packages/stable_baselines3/common/callbacks.py", line 229, in _on_rollout_end
+    callback.on_rollout_end()
+    ~~~~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/user123/lhh_ws/matlab_qhxx/.claude/worktrees/gsd-gimbal-gif/rl_coverage/.venv/lib/python3.13/site-packages/stable_baselines3/common/callbacks.py", line 124, in on_rollout_end
+    self._on_rollout_end()
+    ~~~~~~~~~~~~~~~~~~~~^^
+  File "/home/user123/lhh_ws/matlab_qhxx/.claude/worktrees/gsd-gimbal-gif/rl_coverage/train.py", line 181, in _on_rollout_end
+    float(np.mean(self._times)) if self._times else 0.0)
+          ^^
+NameError: name 'np' is not defined

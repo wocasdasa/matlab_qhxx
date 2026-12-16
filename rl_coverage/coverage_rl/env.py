@@ -149,6 +149,8 @@ class EnvConfig:
     w_cov: float = 100.0              # 覆盖进度：全部 required 格覆盖完累计 +100
     w_time: float = 40.0              # 时间代价：每飞满一个基准扫描时间 T_ref 扣 w_time 分
     bonus_success: float = 50.0       # 终点奖总额：逐步发放部分 + 完成奖，均按剩余时间线性折减
+    minimal_reward: bool = True       # r6 极简奖励：Δρ − κ·Δt/T_max + 终端 ±1（PBRS）
+    minimal_reward_kappa: float = 0.5  # 唯一超参：全程时间代价上限 κ ≤ 1 = |终端奖|
     bonus_completion: float = 15.0    # 终点奖中覆盖达标那一步一次性发放的部分（未达标拿不到）
     penalty_oob: float = -20.0       # 出界的固定扣分；此外还会计清剩余时间的时间代价
     # 基线用：固定步长 / 锁定云台
@@ -418,6 +420,8 @@ class CoverageEnv(gym.Env):
         rng = np.random.default_rng(self.np_random.integers(0, 2**32 - 1))
         self._make_region(rng)
         self.t = 0.0
+        self._prev_rho = 0.0
+        self._prev_t = 0.0
         self.steps = 0
         self.pitch = 0.0
         self.yaw = 0.0
@@ -565,7 +569,7 @@ class CoverageEnv(gym.Env):
         "geometry_cells", "valid_cells", "gsd_rejected_cells", "blocked_cells",
         "outside_region_count", "nfz_valid_count", "outside_required_count",
         "last_new_cells", "last_rejected_cells", "last_shaping", "last_completion",
-        "termination_reason", "z_uav",
+        "termination_reason", "z_uav", "_prev_rho", "_prev_t",
     )
 
     def save_state(self) -> Dict[str, object]:
@@ -823,38 +827,49 @@ class CoverageEnv(gym.Env):
         self.cover_count += new_cells
         self.repeat_cells += repeat
 
-        # ---------------- 奖励：只有 4 项 ----------------
-        # ① 覆盖进度：新增 required 有效格 / n_required，全程累计 +w_cov
-        reward = c.w_cov * new_cells / max(self.n_required, 1)
-        # ② 时间代价：按 T_ref 归一（每飞满一个基准扫描时间扣 w_time 分），
-        #    这样各阶段的"时间压力 / 覆盖收益"比例一致，不会因为区域大小而失衡
-        reward -= c.w_time * (t_arrival / max(self.T_ref, 1e-6))
-        # 掩码兜底（非奖励项）
-        reward -= penalty_invalid
-
+        # ---------------- 奖励 ----------------
         frac_cov = self.cover_count / max(self.n_required, 1)
         terminated = bool(frac_cov >= self.episode_cov_target)
         truncated = False
         out = not self._in_bounds(np.array(new_pos[0]), np.array(new_pos[1]))
         if out:
             truncated = True
-            # ③ 出界约束：固定罚 + 把"剩余时间本来要付的时间代价"一次性计清，
-            #    这样提前出界永远不比继续飞到超时分数高
-            reward += c.penalty_oob
-            reward -= c.w_time * max(self.T_max - self.t, 0.0) / max(self.T_ref, 1e-6)
         if self.t >= self.T_max:
             truncated = True
-        # ④ 终点奖：
-        #    a) 逐步发放部分以势函数形式给出，出界时势清零，已累计的被收回
-        #    b) 完成奖只在覆盖达标那一步给一次，按剩余时间折减；出界或超时拿不到
-        phi_new = 0.0 if out else self._potential(frac_cov)
-        self.last_shaping = phi_new - phi_old
-        reward += self.last_shaping
-        if terminated and not out:
-            self.last_completion = c.bonus_completion * max(0.0, 1.0 - self.t / max(self.T_max, 1e-9))
-        else:
+
+        if c.minimal_reward:
+            # r6 极简（PBRS，Ng et al. 1999）：整条奖励就是一个势函数差分
+            #   Φ(s) = ρ − κ·t/T_max，终端 成功 +1 / 出界 −1 / 超时 0。
+            # 全部量 ∈ [−1, 2]；唯一超参 κ（全程时间代价上限 ≤ |终端奖|，
+            # 结构性保证出界/拖延净亏）；ρ 与 T_max 均为本区域相对量（泛化）。
+            reward = frac_cov - self._prev_rho
+            reward -= c.minimal_reward_kappa * (self.t - self._prev_t) / max(self.T_max, 1e-9)
+            reward -= penalty_invalid
+            if terminated and not out:
+                reward += 1.0
+            elif out:
+                reward -= 1.0
+            self.last_shaping = 0.0
             self.last_completion = 0.0
-        reward += self.last_completion
+        else:
+            # 旧四项（A/B 对照保留，--legacy-reward）—— 语义见模块 docstring
+            reward = c.w_cov * new_cells / max(self.n_required, 1)
+            reward -= c.w_time * (t_arrival / max(self.T_ref, 1e-6))
+            reward -= penalty_invalid
+            if out:
+                reward += c.penalty_oob
+                reward -= c.w_time * max(self.T_max - self.t, 0.0) / max(self.T_ref, 1e-6)
+            phi_new = 0.0 if out else self._potential(frac_cov)
+            self.last_shaping = phi_new - phi_old
+            reward += self.last_shaping
+            if terminated and not out:
+                self.last_completion = c.bonus_completion * max(0.0, 1.0 - self.t / max(self.T_max, 1e-9))
+            else:
+                self.last_completion = 0.0
+            reward += self.last_completion
+
+        self._prev_rho = frac_cov
+        self._prev_t = self.t
         if terminated:
             self.termination_reason = "success"
         elif out:

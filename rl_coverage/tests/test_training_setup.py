@@ -12,7 +12,7 @@ from coverage_rl.terrain import TerrainConfig
 
 def test_training_scales_rewards_but_not_observations() -> None:
     """奖励量级在 100 上下会让价值损失达到 1e3~1e4；缩放只作用于奖励，观测保持 [-1, 1] 原样。"""
-    cfg = EnvConfig(terrain=TerrainConfig(mode="flat"))
+    cfg = EnvConfig(minimal_reward=False, terrain=TerrainConfig(mode="flat"))
     venv = train.wrap_for_training(
         DummyVecEnv([train.make_env(0, 0, cfg, 0), train.make_env(0, 1, cfg, 0)]), gamma=0.99,
     )

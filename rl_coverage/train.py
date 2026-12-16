@@ -12,6 +12,8 @@ import argparse
 import importlib.util
 import json
 import sys
+
+import numpy as np
 from dataclasses import asdict
 from pathlib import Path
 from typing import Callable, Sequence

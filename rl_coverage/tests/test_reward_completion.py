@@ -17,7 +17,7 @@ from coverage_rl.terrain import TerrainConfig
 
 
 def flat_env(stage: int = 0, seed: int = 0) -> CoverageEnv:
-    cfg = EnvConfig(terrain=TerrainConfig(mode="flat"))
+    cfg = EnvConfig(minimal_reward=False, terrain=TerrainConfig(mode="flat"))
     env = CoverageEnv(cfg, stage=stage, seed=seed)
     env.reset(seed=seed)
     return env

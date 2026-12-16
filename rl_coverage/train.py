@@ -50,6 +50,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--hidden-width", type=int, default=256, help="策略头与价值头的隐藏层宽度（旧结构为 128）")
     p.add_argument("--bc-init", type=str, default=None,
                    help="bc_model.zip 路径：BC 蒸馏权重初始化（新流程，非 --resume 续训）")
+    p.add_argument("--legacy-reward", action="store_true",
+                   help="使用旧五项奖励（默认 r6 极简 PBRS 奖励）")
     p.add_argument("--vec-env", choices=("dummy", "subproc"), default="dummy")
     p.add_argument("--no-gimbal", action="store_true", help="基线：云台锁定向下，步长取重叠上限")
     p.add_argument("--fixed-step", type=float, default=None, help="基线：固定步长时间 (s)")
@@ -218,7 +220,12 @@ def main() -> None:
         make_env(args.seed, rank, cfg, args.start_stage)
         for rank in range(args.n_envs)
     ])
-    reward_norm = not args.no_reward_norm
+    # 极简奖励量纲已归一（∈[−1,2]），再套 VecNormalize 会抹掉 κ 的语义——强制关闭
+    if args.legacy_reward:
+        cfg.minimal_reward = False
+        reward_norm = not args.no_reward_norm
+    else:
+        reward_norm = False
     if reward_norm:
         env = wrap_for_training(env, gamma=0.99)
     n_local_ch = 3 if cfg.obs_terrain else 2

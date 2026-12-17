@@ -18,3 +18,9 @@ outputs/r1_compare/pre_curriculum_fix_checkpoints/
 
 # GSD 实验前的旧产物
 outputs/legacy_before_gsd/
+
+# 地形窗口缓存（由 data/ 下的 DEM 重新生成）
+outputs/.terrain_cache/
+
+# 历史轮次归档（outputs 只留当前版本）
+outputs_archive/

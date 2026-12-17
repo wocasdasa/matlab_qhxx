@@ -75,6 +75,8 @@ def test_terrain_panel_draws_region_polygon_draped_on_ground(tmp_path) -> None:
     env = CoverageEnv(EnvConfig(), stage=0, seed=0)
     writer = CoverageGifWriter(env, tmp_path / "poly.gif", stride=1, fps=12)
     try:
+        assert writer._terrain["gz"].shape == (15, 15)
+        assert writer._terrain["gx"].shape == (15, 15)
         writer.capture()
         closed = np.vstack([env.poly, env.poly[0]])
         ground = np.asarray(env.h_at(closed[:, 0], closed[:, 1]), dtype=float) + 1.0

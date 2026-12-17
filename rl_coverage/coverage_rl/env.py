@@ -158,6 +158,20 @@ class EnvConfig:
     lock_gimbal: bool = False               # True 时云台锁定竖直向下
     enforce_settle: bool = False    # True: 未等相机稳定（转动+恢复）的拍照动作被 mask
     obs_feedback: bool = False       # True: 观测追加 last_new/last_rejected 两维标量
+    # ---- r7 收官增强 A：观测补残格（默认关，旧模型复评不受影响） ----
+    # 口径：残格 = required 且 covered==0；残格代表 = 按距离由近到远挑出的代表残格（彼此间隔 ≥ 3 格），
+    #       不是连通簇——连通簇只在增强 C 的"残簇"里使用。
+    obs_residual: bool = False       # True: 全局图加第 3 通道（残格可见化）+ 标量追加最近 K 个残格代表
+    residual_reps: int = 8           # 标量给出的最近残格代表个数 K（每个 3 维：前向、侧向、邻域残格数）
+    residual_range_m: float = 500.0  # 残格相对坐标的归一尺度（米）：100m 对应 0.2，比按世界尺寸归一更可分
+    residual_norm_cells: float = 4.0  # 全局残格通道的饱和上限：块内未覆盖格数 / 该值，裁剪到 [0,1]
+    # ---- r7 收官增强 B：凹势函数（默认 0=线性，旧行为） ----
+    # Φ(ρ) = ρ + α·(1 − √(1−ρ)) − κt/T_max：dΦ/dρ = 1 + α/(2√(1−ρ))，99% 时 1+5α、99.9% 时 1+15.8α
+    endgame_potential_alpha: float = 0.0
+    # ---- r7 收官增强 C：残局课程（默认关） ----
+    endgame_reset_prob: float = 0.0  # 训练时以该概率把回合重置为"已预覆盖、只剩几个残簇"的残局
+    endgame_max_clusters: int = 5    # 残局最多保留的残簇个数
+    endgame_max_cluster_cells: int = 12  # 每个残簇最多格数
 
     @staticmethod
     def _angles_with_endpoint(lo: float, hi: float, step: float) -> np.ndarray:
@@ -267,8 +281,17 @@ class CoverageEnv(gym.Env):
 
         n_local_ch = 3 if c.obs_terrain else 2
         n_loc = n_local_ch * c.n_local * c.n_local
-        n_glob = 2 * c.n_global * c.n_global
-        self.n_scalar = 16 if c.obs_feedback else 14  # 14 维基础标量，见 _get_obs
+        self.n_global_ch = 3 if c.obs_residual else 2
+        n_glob = self.n_global_ch * c.n_global * c.n_global
+        if c.obs_residual and (c.residual_reps < 1 or c.residual_range_m <= 0.0):
+            raise ValueError("obs_residual 需要 residual_reps>=1 且 residual_range_m>0")
+        if c.endgame_potential_alpha < 0.0:
+            raise ValueError("endgame_potential_alpha 不能为负")
+        if not (0.0 <= c.endgame_reset_prob <= 1.0):
+            raise ValueError("endgame_reset_prob 必须在 [0,1] 内")
+        self.n_scalar = (16 if c.obs_feedback else 14) + (
+            3 * c.residual_reps if c.obs_residual else 0
+        )  # 14 维基础标量，见 _get_obs
         self.obs_dim = n_loc + n_glob + self.n_scalar
         self.observation_space = spaces.Box(low=-1.0, high=1.0, shape=(self.obs_dim,), dtype=np.float32)
 
@@ -394,6 +417,67 @@ class CoverageEnv(gym.Env):
         self.heading = math.atan2(cy - p[1], cx - p[0])
         self.z_uav = self.z_at(self.pos[0], self.pos[1])
 
+    def _init_endgame_state(self, rng: np.random.Generator) -> None:
+        """r7-C 残局课程：把本回合初态设为"其余格已预覆盖、只剩几个残簇"的残局。
+
+        只在最终阶段（覆盖门槛=1）由 reset 调用。残簇是 required 格内随机生长的小连通块
+        （8 邻域），其余 required 格记 covered=1；无人机放在全部残格质心附近
+        max(250 m, 8%~16% × 区域长边)（stage4 约 322~643 m），机头朝向质心。
+        残格数与 precovered 计数都走正常记账口径。
+        """
+        nx, ny = self.nx, self.ny
+        req_idx = np.argwhere(self.required)
+        n_req = self.n_required
+        if n_req == 0:
+            return
+        max_cells = max(1, min(int(self.cfg.endgame_max_cluster_cells), n_req // 40))
+        max_clusters = max(1, int(self.cfg.endgame_max_clusters))
+        n_clusters = int(rng.integers(1, max_clusters + 1))
+        residual = np.zeros((nx, ny), dtype=bool)
+        nbrs = ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1))
+        for _ in range(n_clusters):
+            sx, sy = (int(v) for v in req_idx[int(rng.integers(0, len(req_idx)))])
+            if residual[sx, sy]:
+                continue
+            size = int(rng.integers(1, max_cells + 1))
+            cluster = {(sx, sy)}
+            frontier = [(sx + dx, sy + dy) for dx, dy in nbrs
+                        if 0 <= sx + dx < nx and 0 <= sy + dy < ny]
+            while len(cluster) < size and frontier:
+                j = int(rng.integers(0, len(frontier)))
+                cx, cy = frontier[j]
+                frontier[j] = frontier[-1]
+                frontier.pop()
+                if not self.required[cx, cy] or residual[cx, cy] or (cx, cy) in cluster:
+                    continue
+                cluster.add((cx, cy))
+                frontier.extend((cx + dx, cy + dy) for dx, dy in nbrs
+                                if 0 <= cx + dx < nx and 0 <= cy + dy < ny)
+            for cx, cy in cluster:
+                residual[cx, cy] = True
+        if not residual.any():
+            residual[tuple(int(v) for v in req_idx[int(rng.integers(0, len(req_idx)))])] = True
+        self.covered[:] = 0
+        pre = self.required & ~residual
+        self.covered[pre] = 1
+        self.cover_count = int(pre.sum())
+
+        # 起点：残格质心附近，机头朝向质心
+        rx, ry = np.nonzero(residual)
+        gx = (rx + 0.5) * self.d
+        gy = (ry + 0.5) * self.d
+        cx, cy = float(gx.mean()), float(gy.mean())
+        W, Hh = self.nx * self.d, self.ny * self.d
+        dist = max(250.0, float(rng.uniform(0.08, 0.16)) * max(W, Hh))
+        ang = float(rng.uniform(0.0, 2.0 * math.pi))
+        x0, x1, y0, y1 = self.bounds
+        pad = 2.0 * self.d
+        px = float(np.clip(cx + dist * math.cos(ang), x0 + pad, x1 - pad))
+        py = float(np.clip(cy + dist * math.sin(ang), y0 + pad, y1 - pad))
+        self.pos = np.array([px, py], dtype=float)
+        self.heading = math.atan2(cy - py, cx - px)
+        self.z_uav = self.z_at(px, py)
+
     # ------------------------------------------------------------------ 地形
     def h_at(self, x, y):
         """世界坐标下的地面高度（双线性，越界钳位）。"""
@@ -419,8 +503,14 @@ class CoverageEnv(gym.Env):
         self.episode_cov_target = self._cov_target_for(self.episode_stage)  # 门槛随本回合阶段冻结
         rng = np.random.default_rng(self.np_random.integers(0, 2**32 - 1))
         self._make_region(rng)
+        self.endgame_reset = False
+        if (self.episode_cov_target >= 1.0 - 1e-9
+                and self.cfg.endgame_reset_prob > 0.0
+                and float(rng.random()) < self.cfg.endgame_reset_prob):
+            self._init_endgame_state(rng)
+            self.endgame_reset = True
         self.t = 0.0
-        self._prev_rho = 0.0
+        self._prev_rho = self.cover_count / max(self.n_required, 1)
         self._prev_t = 0.0
         self.steps = 0
         self.pitch = 0.0
@@ -474,6 +564,7 @@ class CoverageEnv(gym.Env):
             gsd_rejected_cells=int(self.gsd_rejected_cells),
             blocked_cells=int(self.blocked_cells),
             termination_reason=self.termination_reason,
+            endgame_reset=bool(getattr(self, "endgame_reset", False)),
         )
 
     def _record(self, new_cells: int, repeat: int, reward: float, done: bool) -> None:
@@ -764,6 +855,13 @@ class CoverageEnv(gym.Env):
         shaped = max(c.bonus_success - c.bonus_completion, 0.0)
         return shaped * reach * max(0.0, 1.0 - self.t / max(self.T_max, 1e-9))
 
+    def _endgame_potential(self, frac_cov: float) -> float:
+        """r7-B 凹势函数：ψ(ρ) = α·(1 − √(1−ρ))，α=0 时恒为 0。"""
+        alpha = float(self.cfg.endgame_potential_alpha)
+        if alpha <= 0.0:
+            return 0.0
+        return alpha * (1.0 - math.sqrt(max(0.0, 1.0 - min(1.0, float(frac_cov)))))
+
     def step(self, action, *, _with_obs: bool = True):
         a = self.decode_action(action)
         c = self.cfg
@@ -839,10 +937,14 @@ class CoverageEnv(gym.Env):
 
         if c.minimal_reward:
             # r6 极简（PBRS，Ng et al. 1999）：整条奖励就是一个势函数差分
-            #   Φ(s) = ρ − κ·t/T_max，终端 成功 +1 / 出界 −1 / 超时 0。
-            # 全部量 ∈ [−1, 2]；唯一超参 κ（全程时间代价上限 ≤ |终端奖|，
+            #   Φ(s) = ρ + α·(1 − √(1−ρ)) − κ·t/T_max，终端 成功 +1 / 出界 −1 / 超时 0。
+            # α=0 时退化为 r6 原版 Φ = ρ − κ·t/T_max；α>0 是凹势函数，尾部每格边际价值放大：
+            # dΦ/dρ = 1 + α/(2√(1−ρ))，ρ=99% 时 1+5α，99.9% 时 1+15.8α。
+            # 全部量 ∈ [−1, 2+α]；唯一超参 κ（全程时间代价上限 ≤ |终端奖|，
             # 结构性保证出界/拖延净亏）；ρ 与 T_max 均为本区域相对量（泛化）。
-            reward = frac_cov - self._prev_rho
+            psi_new = frac_cov + self._endgame_potential(frac_cov)
+            psi_old = self._prev_rho + self._endgame_potential(self._prev_rho)
+            reward = psi_new - psi_old
             reward -= c.minimal_reward_kappa * (self.t - self._prev_t) / max(self.T_max, 1e-9)
             reward -= penalty_invalid
             if terminated and not out:
@@ -919,10 +1021,56 @@ class CoverageEnv(gym.Env):
         frac = np.zeros_like(cov)
         np.divide(cov, reg, out=frac, where=reg > 0)
         ratio = reg / np.maximum(reg, 1.0)
-        g = np.zeros((2, n, n), dtype=np.float32)
+        g = np.zeros((self.n_global_ch, n, n), dtype=np.float32)
         g[0, :frac.shape[0], :frac.shape[1]] = frac
         g[1, :ratio.shape[0], :ratio.shape[1]] = ratio
+        if self.n_global_ch >= 3:
+            # r7-A：残格可见化通道——块内未覆盖 required 格数 / residual_norm_cells，裁剪 [0,1]。
+            # 只剩 1 格时该块显示 0.25（原覆盖率通道是 0.9375），对比度大得多。
+            uncovered = (self.required & (self.covered == 0)).astype(np.float32)
+            unc = np.add.reduceat(np.add.reduceat(uncovered, ex[:-1], axis=0), ey[:-1], axis=1)
+            unc = np.clip(unc / max(float(self.cfg.residual_norm_cells), 1e-6), 0.0, 1.0)
+            g[2, :unc.shape[0], :unc.shape[1]] = unc
         return g
+
+    def _residual_features(self) -> List[float]:
+        """r7-A：最近 K 个残格代表的机体坐标 + 邻域残格数（长度 3K）。
+
+        残格 = required 且 covered==0；代表按距离由近到远选，彼此间隔 ≥ 3 格（90 m），
+        邻域残格数 = 代表周围 3 格内的残格个数（近似簇大小），归一 /16。
+        前向/侧向坐标除以 residual_range_m（默认 500 m）并裁剪到 [−1,1]；无残格时全零。
+        """
+        K = int(self.cfg.residual_reps)
+        out = [0.0] * (3 * K)
+        rem = self.required & (self.covered == 0)
+        if not rem.any():
+            return out
+        ix, iy = np.nonzero(rem)
+        gx = (ix + 0.5) * self.d - self.pos[0]
+        gy = (iy + 0.5) * self.d - self.pos[1]
+        d2 = gx * gx + gy * gy
+        if d2.size > 512:  # 只需最近的候选，避免整表排序
+            part = np.argpartition(d2, 512)[:512]
+            order = part[np.argsort(d2[part])]
+        else:
+            order = np.argsort(d2)
+        sep2 = (3.0 * self.d) ** 2
+        rng_m = float(self.cfg.residual_range_m)
+        ch, sh = math.cos(self.heading), math.sin(self.heading)
+        picked: List[Tuple[float, float]] = []
+        for idx in order:
+            if len(picked) >= K:
+                break
+            px, py = float(gx[idx]), float(gy[idx])
+            if any((px - qx) ** 2 + (py - qy) ** 2 < sep2 for qx, qy in picked):
+                continue
+            count = int(((gx - px) ** 2 + (gy - py) ** 2 <= sep2).sum())
+            picked.append((px, py))
+            j = len(picked) - 1
+            out[3 * j] = float(np.clip((px * ch + py * sh) / rng_m, -1.0, 1.0))
+            out[3 * j + 1] = float(np.clip((-px * sh + py * ch) / rng_m, -1.0, 1.0))
+            out[3 * j + 2] = float(min(count, 16) / 16.0)
+        return out
 
     def _get_obs(self) -> np.ndarray:
         W, Hh = self.nx * self.d, self.ny * self.d
@@ -968,5 +1116,9 @@ class CoverageEnv(gym.Env):
                 self.last_new_cells / 128.0,
                 self.last_rejected_cells / 128.0,
             ], dtype=np.float32)])
+        if self.cfg.obs_residual:
+            scalars = np.concatenate([
+                scalars, np.asarray(self._residual_features(), dtype=np.float32),
+            ])
         obs = np.concatenate([self._local_map().ravel(), self._global_map().ravel(), scalars])
         return np.clip(obs, -1.0, 1.0).astype(np.float32)

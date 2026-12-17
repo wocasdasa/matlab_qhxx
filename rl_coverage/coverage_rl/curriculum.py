@@ -37,6 +37,9 @@ class CurriculumCallback(BaseCallback):
             if "episode" not in info:
                 continue
             env_info = info.get("terminal_info", info)
+            # 残局课程回合（预覆盖初态）不代表该阶段完整任务的成功率，不进课程窗口
+            if env_info.get("endgame_reset", False) or info.get("endgame_reset", False):
+                continue
             # set_stage 只影响下一次 reset；旧区域回合不得进入新阶段窗口。
             if int(env_info.get("stage", -1)) != stage:
                 continue

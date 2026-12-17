@@ -153,6 +153,40 @@ def test_random_rollout() -> None:
     print(f"ok random rollout: steps={env.steps} cov={info['coverage_fraction']:.3f} reward={total:.1f}")
 
 
+def test_endgame_enhancements() -> None:
+    """r7 收官增强 A/B/C 的不依赖 torch 自检。"""
+    # A：观测补残格
+    env = CoverageEnv(flat_cfg(obs_residual=True), stage=0, seed=0)
+    obs, _ = env.reset(seed=0)
+    assert env.obs_dim == 768 + 3 * 32 * 32 + 14 + 3 * env.cfg.residual_reps, env.obs_dim
+    assert obs.shape == (env.obs_dim,) and np.isfinite(obs).all()
+    assert env._global_map().shape == (3, 32, 32)
+    # B：凹势函数
+    alpha = 0.5
+    env_b = CoverageEnv(flat_cfg(minimal_reward=True, endgame_potential_alpha=alpha), stage=0, seed=0)
+    env_b.reset(seed=0)
+    a = int(np.flatnonzero(env_b.action_masks())[100])
+    rho0 = env_b.cover_count / env_b.n_required
+    t0 = env_b.t
+    _o, r, term, trunc, _i = env_b.step(a)
+    rho1 = env_b.cover_count / env_b.n_required
+    psi = lambda x: alpha * (1.0 - math.sqrt(max(0.0, 1.0 - x)))
+    expected = (rho1 + psi(rho1)) - (rho0 + psi(rho0)) - 0.5 * (env_b.t - t0) / env_b.T_max
+    if term or trunc:
+        expected += 1.0 if env_b.termination_reason == "success" else (
+            -1.0 if env_b.termination_reason == "out_of_bounds" else 0.0)
+    assert abs(r - expected) < 1e-9, (r, expected)
+    # C：残局课程（仅最终阶段生效）
+    env_c = CoverageEnv(flat_cfg(endgame_reset_prob=1.0), stage=4, seed=5)
+    _o, info = env_c.reset(seed=5)
+    assert info["endgame_reset"] and 0 < env_c.n_required - env_c.cover_count <= 5 * 12
+    assert abs(env_c._prev_rho - env_c.cover_count / env_c.n_required) < 1e-12
+    env_c0 = CoverageEnv(flat_cfg(endgame_reset_prob=1.0), stage=0, seed=5)
+    _o, info0 = env_c0.reset(seed=5)
+    assert not info0["endgame_reset"]
+    print(f"ok endgame ABC: obs_dim={env.obs_dim} alpha_reward={r:.4f} residual_cells={env_c.n_required - env_c.cover_count}")
+
+
 if __name__ == "__main__":
     test_polygon()
     test_obs_and_mask()
@@ -161,4 +195,5 @@ if __name__ == "__main__":
     test_fixed_step_and_lock()
     test_scripted_baseline()
     test_random_rollout()
+    test_endgame_enhancements()
     print("ALL OK")

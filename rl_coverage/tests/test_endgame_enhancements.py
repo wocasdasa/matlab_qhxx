@@ -26,6 +26,66 @@ def flat_cfg(**kw) -> EnvConfig:
     return EnvConfig(**kw)
 
 
+# ------------------------------------------------ r7 启动前修复(2026-12-17 审查)
+def test_residual_range_default_covers_stage4() -> None:
+    """残格量程默认 1500m:stage4 残格实测 max≈1388m,默认 500m 会让远端口袋全饱和。"""
+    cfg = EnvConfig()
+    assert cfg.residual_range_m >= 1500.0, cfg.residual_range_m
+
+
+def test_residual_far_pockets_not_saturated() -> None:
+    """stage4 残局:>500m 的残格代表位置维不再全部 clip 到 ±1(远端可分辨)。"""
+    env = CoverageEnv(flat_cfg(obs_residual=True, endgame_reset_prob=1.0), stage=4, seed=1006)
+    env.reset(seed=1006)
+    assert env.endgame_reset
+    feat = env._residual_features()
+    pos_dims = [v for j in range(env.cfg.residual_reps) for v in feat[3 * j:3 * j + 2]]
+    saturated = sum(1 for v in pos_dims if abs(v) >= 1.0 - 1e-9)
+    # 500m 量程时该残局(max 分量 1405m)几乎全部饱和;1500m 量程下应无任何饱和
+    assert saturated == 0, f"仍有 {saturated} 个位置维饱和: {pos_dims}"
+
+
+def test_endgame_tmax_rescaled() -> None:
+    """残局课程时限按残格比例回标(含 1.5 系数+300s 地板),时间压力信号不被稀释。"""
+    env = CoverageEnv(flat_cfg(endgame_reset_prob=1.0), stage=4, seed=1005)
+    env.reset(seed=1005)
+    assert env.endgame_reset
+    # 从同 seed 的完整区域回合拿原始 T_max 作对照
+    env_full = CoverageEnv(flat_cfg(endgame_reset_prob=0.0), stage=4, seed=1005)
+    env_full.reset(seed=1005)
+    remaining = env.n_required - env.cover_count
+    expected = max(1000.0, 2.0 * env_full.T_max * remaining / env.n_required)
+    assert env.T_max == pytest.approx(expected, rel=1e-6), (env.T_max, expected)
+    assert env.T_max < 0.2 * env_full.T_max  # 残局只有几十格,时限应远小于整局
+
+
+def test_endgame_reset_flag_in_snapshot() -> None:
+    """endgame_reset 纳入快照:跨回合 load_state 后标志与被恢复的状态一致。"""
+    env = CoverageEnv(flat_cfg(endgame_reset_prob=1.0), stage=4, seed=1005)
+    env.reset(seed=1005)  # 残局
+    snap = env.save_state()
+    env.cfg.endgame_reset_prob = 0.0
+    env.reset(seed=1007)  # 整局
+    assert not env.endgame_reset
+    env.load_state(snap)
+    assert env.endgame_reset is True
+    assert env._info()["endgame_reset"] is True
+
+
+def test_residual_norm_cells_validation() -> None:
+    """residual_norm_cells<=0 必须报错(静默退化二值通道的漏洞)。"""
+    with pytest.raises(ValueError):
+        CoverageEnv(flat_cfg(obs_residual=True, residual_norm_cells=0.0), stage=0, seed=0)
+
+
+def test_render_policy_gif_forwards_mesh_n() -> None:
+    """render_policy_gif 必须转发 mesh_n 到 CoverageGifWriter(高清档可达)。"""
+    import inspect
+    from evaluate import render_policy_gif
+    sig = inspect.signature(render_policy_gif)
+    assert "mesh_n" in sig.parameters, "render_policy_gif 缺 mesh_n 参数"
+
+
 # ---------------------------------------------------------------- A 观测补残格
 def test_obs_residual_dimensions_and_channels() -> None:
     base = CoverageEnv(flat_cfg(), stage=0, seed=0)

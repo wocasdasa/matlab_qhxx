@@ -128,7 +128,7 @@ def _make_policy_env(
 def render_policy_gif(
     cfg: EnvConfig, stage: int, reset_seed: int, model: MaskablePPO,
     kind: str, path: str | Path, max_frames: int = 240, fps: int = 12,
-    deterministic: bool = True,
+    deterministic: bool = True, mesh_n: int = 15,
 ) -> tuple[dict, CoverageEnv]:
     """先测步数，再以同 seed 重跑渲染；两遍最终指标必须逐位一致。"""
     import torch
@@ -148,7 +148,7 @@ def render_policy_gif(
 
     env = _make_policy_env(cfg, stage, reset_seed, kind)
     _seed_sampling()
-    with CoverageGifWriter(env, path, stride=stride, fps=fps) as writer:
+    with CoverageGifWriter(env, path, stride=stride, fps=fps, mesh_n=mesh_n) as writer:
         info = _run_policy(
             env, model, kind, reset_seed,
             on_step=lambda _: writer.capture(), deterministic=deterministic,

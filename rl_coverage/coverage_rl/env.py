@@ -163,7 +163,7 @@ class EnvConfig:
     #       不是连通簇——连通簇只在增强 C 的"残簇"里使用。
     obs_residual: bool = False       # True: 全局图加第 3 通道（残格可见化）+ 标量追加最近 K 个残格代表
     residual_reps: int = 8           # 标量给出的最近残格代表个数 K（每个 3 维：前向、侧向、邻域残格数）
-    residual_range_m: float = 500.0  # 残格相对坐标的归一尺度（米）：100m 对应 0.2，比按世界尺寸归一更可分
+    residual_range_m: float = 1500.0  # 残格相对坐标归一尺度(米):stage4 残格实测 max≈1388m,500m 会让远端口袋全饱和
     residual_norm_cells: float = 4.0  # 全局残格通道的饱和上限：块内未覆盖格数 / 该值，裁剪到 [0,1]
     # ---- r7 收官增强 B：凹势函数（默认 0=线性，旧行为） ----
     # Φ(ρ) = ρ + α·(1 − √(1−ρ)) − κt/T_max：dΦ/dρ = 1 + α/(2√(1−ρ))，99% 时 1+5α、99.9% 时 1+15.8α
@@ -285,6 +285,8 @@ class CoverageEnv(gym.Env):
         n_glob = self.n_global_ch * c.n_global * c.n_global
         if c.obs_residual and (c.residual_reps < 1 or c.residual_range_m <= 0.0):
             raise ValueError("obs_residual 需要 residual_reps>=1 且 residual_range_m>0")
+        if c.obs_residual and c.residual_norm_cells <= 0.0:
+            raise ValueError("obs_residual 需要 residual_norm_cells>0(否则通道静默退化为二值)")
         if c.endgame_potential_alpha < 0.0:
             raise ValueError("endgame_potential_alpha 不能为负")
         if not (0.0 <= c.endgame_reset_prob <= 1.0):
@@ -509,6 +511,12 @@ class CoverageEnv(gym.Env):
                 and float(rng.random()) < self.cfg.endgame_reset_prob):
             self._init_endgame_state(rng)
             self.endgame_reset = True
+            # 残局时限按残格比例回标(2.0 系数+1000s 地板):否则整局 T_max≈27.7ks 下
+            # 残局(几十格)的 κ·Δt/T_max 时间压力被稀释约两个数量级,会学出慢收官。
+            # 地板 1000s 依据实测:CPP 收尾 seed5 残局需 865s,RL 冠军残局 99→100% 均 ~800s;
+            # 给 500s 会让优秀策略在必败局里训练,梯度反而学出放弃。
+            remaining = self.n_required - self.cover_count
+            self.T_max = max(1000.0, 2.0 * self.T_max * remaining / max(self.n_required, 1))
         self.t = 0.0
         self._prev_rho = self.cover_count / max(self.n_required, 1)
         self._prev_t = 0.0
@@ -660,7 +668,7 @@ class CoverageEnv(gym.Env):
         "geometry_cells", "valid_cells", "gsd_rejected_cells", "blocked_cells",
         "outside_region_count", "nfz_valid_count", "outside_required_count",
         "last_new_cells", "last_rejected_cells", "last_shaping", "last_completion",
-        "termination_reason", "z_uav", "_prev_rho", "_prev_t",
+        "termination_reason", "z_uav", "_prev_rho", "_prev_t", "endgame_reset",
     )
 
     def save_state(self) -> Dict[str, object]:
@@ -1038,7 +1046,7 @@ class CoverageEnv(gym.Env):
 
         残格 = required 且 covered==0；代表按距离由近到远选，彼此间隔 ≥ 3 格（90 m），
         邻域残格数 = 代表周围 3 格内的残格个数（近似簇大小），归一 /16。
-        前向/侧向坐标除以 residual_range_m（默认 500 m）并裁剪到 [−1,1]；无残格时全零。
+        前向/侧向坐标除以 residual_range_m（默认 1500 m，覆盖 stage4 实测最大残格距离）并裁剪到 [−1,1]；无残格时全零。
         """
         K = int(self.cfg.residual_reps)
         out = [0.0] * (3 * K)

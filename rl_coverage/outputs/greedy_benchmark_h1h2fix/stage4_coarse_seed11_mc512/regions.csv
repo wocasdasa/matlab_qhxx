@@ -1,0 +1,4 @@
+stage,seed,policy,region_hash
+4,11,greedy,9cd067cf4efb3f51dca440db9f9715106845091a363d79b4db7ce6aefe1bab6d
+4,11,sweep_gimbal,9cd067cf4efb3f51dca440db9f9715106845091a363d79b4db7ce6aefe1bab6d
+4,11,sweep_nadir,9cd067cf4efb3f51dca440db9f9715106845091a363d79b4db7ce6aefe1bab6d

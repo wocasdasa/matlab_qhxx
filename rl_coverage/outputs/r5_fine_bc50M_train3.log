@@ -1,0 +1,80 @@
+[train] device=cuda envs=32 timesteps=7200000 grid=fine actions=7020 batch_size=1024 vec_env=subproc lock_gimbal=False fixed_step_time=None ent_coef=0.01->0.001 reward_norm=True backbone=cnn24/feat384/hidden256 min_step=20.0m recovery=0.7s terrain=dem(obs_ch=3) relief_target=800.0m alt_mode=asl slope_gsd=True cov_target=0.8->1.0 w_cov=100.0 w_time=40.0/T_ref bonus=50.0(含完成奖 15.0) oob=-20.0 settle=False obs_fb=True
+----------------------------------------
+| diag/                     |          |
+|    oob_rate               | 0        |
+|    success_time_mean      | 1.43e+03 |
+|    timeout_rate           | 0        |
+| diagnostics/              |          |
+|    effective_action_count | 6.54e+03 |
+|    policy_entropy         | 6.16     |
+|    valid_action_count     | 7.02e+03 |
+| rollout/                  |          |
+|    ep_len_mean            | 870      |
+|    ep_rew_mean            | 141      |
+|    success_rate           | 1        |
+| time/                     |          |
+|    fps                    | 1240     |
+|    iterations             | 1        |
+|    time_elapsed           | 26       |
+|    total_timesteps        | 32768    |
+----------------------------------------
+------------------------------------------
+| diag/                     |            |
+|    oob_rate               | 0          |
+|    success_time_mean      | 2.39e+03   |
+|    timeout_rate           | 0          |
+| diagnostics/              |            |
+|    effective_action_count | 6.76e+03   |
+|    policy_entropy         | 6.68       |
+|    valid_action_count     | 7.02e+03   |
+| rollout/                  |            |
+|    ep_len_mean            | 1.43e+03   |
+|    ep_rew_mean            | 136        |
+|    success_rate           | 1          |
+| time/                     |            |
+|    fps                    | 1000       |
+|    iterations             | 2          |
+|    time_elapsed           | 65         |
+|    total_timesteps        | 65536      |
+| train/                    |            |
+|    approx_kl              | 0.08604814 |
+|    clip_fraction          | 0.55       |
+|    clip_range             | 0.2        |
+|    entropy_loss           | -6.28      |
+|    explained_variance     | 0.922      |
+|    learning_rate          | 0.0001     |
+|    loss                   | -0.198     |
+|    n_updates              | 13070      |
+|    policy_gradient_loss   | -0.101     |
+|    value_loss             | 0.00715    |
+------------------------------------------
+------------------------------------------
+| diag/                     |            |
+|    oob_rate               | 0          |
+|    success_time_mean      | 2.39e+03   |
+|    timeout_rate           | 0          |
+| diagnostics/              |            |
+|    effective_action_count | 6.79e+03   |
+|    policy_entropy         | 6.73       |
+|    valid_action_count     | 7.02e+03   |
+| rollout/                  |            |
+|    ep_len_mean            | 1.47e+03   |
+|    ep_rew_mean            | 136        |
+|    success_rate           | 1          |
+| time/                     |            |
+|    fps                    | 956        |
+|    iterations             | 3          |
+|    time_elapsed           | 102        |
+|    total_timesteps        | 98304      |
+| train/                    |            |
+|    approx_kl              | 0.06774944 |
+|    clip_fraction          | 0.537      |
+|    clip_range             | 0.2        |
+|    entropy_loss           | -6.73      |
+|    explained_variance     | 0.912      |
+|    learning_rate          | 0.0001     |
+|    loss                   | -0.201     |
+|    n_updates              | 13080      |
+|    policy_gradient_loss   | -0.103     |
+|    value_loss             | 0.00527    |
+------------------------------------------

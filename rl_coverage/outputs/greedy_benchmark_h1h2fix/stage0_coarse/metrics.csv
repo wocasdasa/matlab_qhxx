@@ -1,0 +1,4 @@
+policy,stage,seed,region_kind,region_cells,region_hash,grid,actions,success,coverage,time_s,steps,termination,repeat_rate,gsd_reject_rate,reward_total,reward_coverage,reward_time,reward_shaping,reward_terminal,probes,probe_seconds,seconds_per_step,oob_excluded,oob_forced,margin_excluded,margin_forced,rollouts,wall_seconds
+greedy,0,11,rect,24x24,68fd2065d532f0242b0c4c230f4209145b70a2d82f0abaac697c6d51bc83d716,coarse,2268,1,0.845486,20.622,14,success,1.041667,0.294614,132.046,84.5486,-1.7666,34.4848,14.7792,31752,71.06,5.0756,0,0,0,0,0,71.1
+sweep_gimbal,0,11,rect,24x24,68fd2065d532f0242b0c4c230f4209145b70a2d82f0abaac697c6d51bc83d716,coarse,2268,1,0.803819,19.002,15,success,0.71875,0.311617,128.0759,80.3819,-1.6278,34.5252,14.7965,0,0.0,0.0,0,0,0,0,0,0.05
+sweep_nadir,0,11,rect,24x24,68fd2065d532f0242b0c4c230f4209145b70a2d82f0abaac697c6d51bc83d716,coarse,2268,1,0.810764,345.498,66,success,1.253472,0.0,89.1478,81.0764,-29.5966,26.3676,11.3004,0,0.0,0.0,0,0,0,0,0,0.17

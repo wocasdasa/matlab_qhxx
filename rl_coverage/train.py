@@ -73,6 +73,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                    help="屏蔽未等相机稳定（转动+恢复）的拍照动作")
     p.add_argument("--obs-feedback", action="store_true",
                    help="观测追加 last_new/last_rejected 两维标量")
+    p.add_argument("--obs-residual", action="store_true",
+                   help="r7-A：全局图加残格可见化通道，标量追加最近 K 个残格代表（观测维度相应增加）")
+    p.add_argument("--residual-reps", type=int, default=8,
+                   help="r7-A：标量里最近残格代表个数 K（间隔≥3格的抽样代表，非连通簇；默认 8）")
+    p.add_argument("--endgame-alpha", type=float, default=0.0,
+                   help="r7-B：凹势函数系数 α（默认 0=线性旧行为；建议 0.3~0.5）")
+    p.add_argument("--endgame-reset-prob", type=float, default=0.0,
+                   help="r7-C：训练回合以该概率重置为残局初态（仅最终阶段生效，默认 0=关）")
     p.add_argument("--terrain", choices=("dem", "synthetic", "flat"), default="dem",
                    help="地形模式：dem=读 data 下的 DEM；synthetic=合成地形；flat=平地")
     p.add_argument("--dem-path", type=str, default=None, help="显式指定 DEM tif 路径")
@@ -95,9 +103,10 @@ def make_env(seed: int, rank: int, cfg: EnvConfig, stage: int) -> Callable[[], M
 def wrap_for_training(vec_env, gamma: float = 0.99):
     """训练时缩放奖励：除以折扣回报的滑动标准差（裁剪到 ±10），观测原样保留。
 
-    奖励量级在 100 上下（覆盖满分 100 + 终点奖 50），不缩放时价值损失的量级在 1e3~1e4，
-    与 3e-4 的学习率搭配容易震荡。观测本身已经裁剪到 [-1, 1]，所以不做观测归一化。
-    缩放只存在于训练；评估与基准对照仍用环境原始奖励，不受这里影响。
+    只用于 `--legacy-reward` 旧四项奖励（覆盖满分 100 + 终点奖 50，量级在 100 上下，
+    不缩放时价值损失的量级在 1e3~1e4，与 3e-4 的学习率搭配容易震荡）。默认的极简
+    PBRS 奖励量纲已归一（∈[−1, 2+α]），不调用本函数。观测本身已经裁剪到 [-1, 1]，
+    所以不做观测归一化。缩放只存在于训练；评估与基准对照仍用环境原始奖励。
     """
     return VecNormalize(
         vec_env, training=True, norm_obs=False, norm_reward=True,
@@ -169,6 +178,9 @@ class DiagnosticsCallback(BaseCallback):
         for done, info in zip(dones, infos):
             if not done:
                 continue
+            env_info = info.get("terminal_info", info)
+            if env_info.get("endgame_reset", False) or info.get("endgame_reset", False):
+                continue  # 残局课程回合不混入完整回合诊断
             self._episodes += 1
             reason = info.get("termination_reason", "")
             if reason == "out_of_bounds":
@@ -208,6 +220,10 @@ def main() -> None:
     cfg.penalty_oob = float(args.penalty_oob)
     cfg.enforce_settle = bool(args.enforce_settle)
     cfg.obs_feedback = bool(args.obs_feedback)
+    cfg.obs_residual = bool(args.obs_residual)
+    cfg.residual_reps = int(args.residual_reps)
+    cfg.endgame_potential_alpha = float(args.endgame_alpha)
+    cfg.endgame_reset_prob = float(args.endgame_reset_prob)
     cfg.terrain.mode = args.terrain
     cfg.terrain.target_relief_m = float(args.terrain_relief)
     cfg.alt_mode = args.alt_mode
@@ -229,11 +245,12 @@ def main() -> None:
     if reward_norm:
         env = wrap_for_training(env, gamma=0.99)
     n_local_ch = 3 if cfg.obs_terrain else 2
+    n_global_ch = 3 if cfg.obs_residual else 2
     policy_kwargs = dict(
         features_extractor_class=CoverageExtractor,
         features_extractor_kwargs=dict(
             local_shape=(n_local_ch, cfg.n_local, cfg.n_local),
-            global_shape=(2, cfg.n_global, cfg.n_global),
+            global_shape=(n_global_ch, cfg.n_global, cfg.n_global),
             features_dim=args.features_dim,
             cnn_width=args.cnn_width,
         ),
@@ -256,7 +273,9 @@ def main() -> None:
         f"w_cov={cfg.w_cov} w_time={cfg.w_time}/T_ref bonus={cfg.bonus_success}"
         f"(含完成奖 {cfg.bonus_completion}) "
         f"oob={cfg.penalty_oob} settle={cfg.enforce_settle} "
-        f"obs_fb={cfg.obs_feedback}",
+        f"obs_fb={cfg.obs_feedback} obs_res={cfg.obs_residual}(K={cfg.residual_reps}) "
+        f"endgame_alpha={cfg.endgame_potential_alpha} "
+        f"endgame_reset_prob={cfg.endgame_reset_prob}",
         flush=True,
     )
 

@@ -56,6 +56,8 @@ def resolve_eval_config(args: argparse.Namespace) -> EnvConfig:
     if config_path is not None:
         saved = json.loads(config_path.read_text(encoding="utf-8"))
         values = vars(EnvConfig.from_saved_config(saved))
+    # 残局课程只是训练时的初态分布，评估一律从完整区域开始
+    values["endgame_reset_prob"] = 0.0
     if args.gimbal_grid is not None:
         values["gimbal_grid"] = args.gimbal_grid
     return EnvConfig(**values)

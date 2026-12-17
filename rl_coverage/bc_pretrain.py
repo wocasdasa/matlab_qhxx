@@ -50,11 +50,12 @@ def build_policy_kwargs(cfg: EnvConfig, features_dim: int, cnn_width: int,
                         hidden_width: int) -> dict:
     """与 train.py 逐位一致的 policy_kwargs（保证 bc_model.zip 可被 PPO 接管）。"""
     n_local_ch = 3 if cfg.obs_terrain else 2
+    n_global_ch = 3 if cfg.obs_residual else 2
     return dict(
         features_extractor_class=CoverageExtractor,
         features_extractor_kwargs=dict(
             local_shape=(n_local_ch, cfg.n_local, cfg.n_local),
-            global_shape=(2, cfg.n_global, cfg.n_global),
+            global_shape=(n_global_ch, cfg.n_global, cfg.n_global),
             features_dim=features_dim,
             cnn_width=cnn_width,
         ),

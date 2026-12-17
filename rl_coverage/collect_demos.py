@@ -82,6 +82,8 @@ def main(argv=None) -> None:
     cfg = EnvConfig.from_saved_config(
         json.loads(Path(args.config).read_text(encoding="utf-8"))
     )
+    # 示范必须是完整回合：残局课程初态只在训练时启用
+    cfg.endgame_reset_prob = 0.0
     stages = [int(s) for s in str(args.stages).split(",") if s != ""]
 
     manifest = dict(

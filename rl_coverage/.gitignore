@@ -24,3 +24,17 @@ outputs/.terrain_cache/
 
 # 历史轮次归档（outputs 只留当前版本）
 outputs_archive/
+
+# 训练运行目录（模型权重/检查点/优化器状态,本地保留不入库）
+outputs/r4_粗档_dem_新奖励_20M/
+outputs/r4_细档5x15_dem_新奖励_20M/
+outputs/r5_bc/
+outputs/r5_demos/
+outputs/r5_fine_bc50M/
+outputs/r6_fine_minimal_20M/
+outputs/greedy_benchmark_h1h2fix/
+outputs/smoke_archive/
+outputs/*.log
+
+# 逐局轨迹调试日志（量大,可从评估复现）
+traj_*.jsonl

@@ -16,6 +16,11 @@ from matplotlib.lines import Line2D  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
 from PIL import Image  # noqa: E402
 
+from .terrain import _bilinear_resample  # noqa: E402
+
+# 三维地形面板的网格边长：DEM 高度场统一重采样成 15×15 个节点
+TERRAIN_MESH_N = 15
+
 COLORS = {
     "outside": "#f2f2f2",
     "required": "#fdae61",
@@ -29,9 +34,12 @@ COLORS = {
 class CoverageGifWriter:
     """按步数抽帧；首帧、终止帧必留，重复 capture 不会重复写帧。"""
 
-    def __init__(self, env, path: str | Path, stride: int, fps: int = 12) -> None:
+    def __init__(self, env, path: str | Path, stride: int, fps: int = 12,
+                 mesh_n: int = TERRAIN_MESH_N) -> None:
         if stride < 1 or fps < 1:
             raise ValueError("stride 和 fps 必须为正整数")
+        if mesh_n < 2:
+            raise ValueError("三维地形网格边长 mesh_n 至少为 2")
         self.env = env
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -43,20 +51,20 @@ class CoverageGifWriter:
         self._figure = plt.figure(figsize=(14.6, 7.2))
         self._axes = self._figure.add_subplot(1, 2, 1)
         self._ax3d = self._figure.add_subplot(1, 2, 2, projection="3d")
-        self._terrain = self._build_terrain_layers(env)
+        self._terrain = self._build_terrain_layers(env, mesh_n)
 
     @staticmethod
-    def _build_terrain_layers(env) -> dict:
+    def _build_terrain_layers(env, mesh_n: int = TERRAIN_MESH_N) -> dict:
         """一次性预计算静态地形图层：2D 底图的山体阴影、3D 面板的降采样网格。
 
         地形在回合内不变，逐帧只重画动态元素（轨迹/无人机/光轴/足迹）。
+        三维面板用双线性重采样成 mesh_n×mesh_n（默认 15×15）的粗网格。
         """
         d = env.d
-        step = max(1, int(max(env.nx, env.ny) // 67))
-        xs = (np.arange(0, env.nx, step) + 0.5) * d
-        ys = (np.arange(0, env.ny, step) + 0.5) * d
+        xs = np.linspace(0.5 * d, (env.nx - 0.5) * d, mesh_n)
+        ys = np.linspace(0.5 * d, (env.ny - 0.5) * d, mesh_n)
         gx, gy = np.meshgrid(xs, ys, indexing="ij")
-        gz = env.h[::step, ::step]
+        gz = _bilinear_resample(env.h, mesh_n)
         shade = LightSource(azdeg=315, altdeg=45).shade(
             env.h.T, cmap=plt.get_cmap("terrain"), blend_mode="soft",
             vert_exag=1.2, dx=d, dy=d,

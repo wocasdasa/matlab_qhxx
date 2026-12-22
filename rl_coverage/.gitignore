@@ -40,3 +40,9 @@ outputs/*.log
 traj_*.jsonl
 outputs/r7_abc_30M/
 outputs/r7ft5M_abc/
+# 仓库瘦身:图片产物不入 git(磁盘保留)
+outputs/r7ft5M_终评30区/**/*.gif
+outputs/sweep_nadir_region_30区/*.gif
+outputs/sweep_gimbal_region_30区/*.gif
+outputs/sweep_gimbal_region_30区/*.png
+outputs/greedy_benchmark_h1h2fix/**/*.gif

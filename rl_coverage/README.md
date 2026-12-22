@@ -18,9 +18,146 @@ rl_coverage/
 ├─ baselines.py      脚本化基线：往返扫描（云台固定向下 / 固定摆动）
 ├─ plot_terrain.py   地形预览（山体阴影 + 高程 + 区域位置）
 ├─ test_env.py       环境自检，不依赖 torch
+├─ tools/
+│  ├─ render_gif.py       单局三维 GIF 重渲（不重跑整场评估）
+│  ├─ plot_5000s_rule.py  30 区 5000s 判负规则三方对比图
+│  ├─ decile_probe.py     十分位耗时探针（逐局每 10% 覆盖到达时刻）
+│  └─ decile_table.py     十分位耗时表汇总（CSV + markdown + 对照）
 ├─ requirements.txt
 └─ outputs/          训练输出（自动创建）
 ```
+
+## 结果复现指南（每个交付物怎么跑出来的）
+
+通用约定：
+
+- **评估硬规则**：回合用时 ≥ 5000 s 一律判负（覆盖完成也不算），所有方法同一把尺。
+- **评估协议**：stage=4，reset_seed = 1000 + ep（共 30 个区域 ep0~ep29），argmax；
+  评估与渲染强制 `endgame_reset_prob=0`（残局课程只是训练初态分布，见下文「r7 收官增强」）。
+- 图表中文标注依赖 Noto Sans CJK SC 字体：`sudo apt install fonts-noto-cjk`。
+
+### 1. 训练冠军模型 r7（30M 步）
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python train.py \
+    --timesteps 30000000 --n-envs 32 --out-dir outputs/r7_abc_30M \
+    --device cuda --gimbal-grid fine --batch-size 1024 --vec-env subproc \
+    --no-reward-norm --obs-feedback --obs-residual \
+    --endgame-alpha 0.4 --endgame-reset-prob 0.3
+```
+
+课程从 stage0 自动升到 stage4。产物：`model_final.zip`、`ckpt/`、`config.json`、训练日志
+（`CUDA_VISIBLE_DEVICES=0 ... 2>&1 | tee outputs/r7_abc_30M_train.log`）。
+
+### 2. r7ft 微调（5M 步，对照用；结论是不超越 r7，冠军仍是 r7）
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python train.py \
+    --timesteps 5000000 --n-envs 32 --out-dir outputs/r7ft5M_abc \
+    --device cuda --start-stage 4 --gimbal-grid fine --batch-size 1024 --vec-env subproc \
+    --no-reward-norm --obs-feedback --obs-residual \
+    --endgame-alpha 0.4 --endgame-reset-prob 0.3 \
+    --resume outputs/r7_abc_30M/model_final.zip
+```
+
+`--resume` 是追加训练，步数计数器从 0 重计；观测/奖励旗标必须与 r7 逐位一致。
+
+### 3. 30 区终评（metrics.csv / summary.json / 每局 PNG / GIF）
+
+```bash
+python evaluate.py --model outputs/r7_abc_30M/model_final.zip \
+    --episodes 30 --seed 1000 --stage 4 \
+    --out-dir outputs/r7_终评30区/细档_argmax \
+    --visual-episodes 10 --gif --gif-max-frames 480
+```
+
+产物：`metrics.csv`（30 行，逐区 `time_s`/`success`/`coverage`/`repeat_rate` 等）、
+`summary.json`、前 10 局的 `rl_ep{0..9}.png`（轨迹覆盖图）与 `rl_ep{0..9}.gif`（三维地形动画）。
+CPU 即可跑。加 `--compare-baselines` 可同场跑两条脚本基线（同样 30 区同种子）。
+
+### 4. 单局 GIF 重渲（tools/render_gif.py）
+
+评估的 `--gif` 只渲染前 `--visual-episodes` 局；补渲/重渲指定局：
+
+```bash
+python tools/render_gif.py outputs/r7_abc_30M /tmp/ep3.gif 3 argmax
+
+# 批量 10 局、10 进程并行（CPU，约 45 分钟）:
+for ep in $(seq 0 9); do
+  echo "outputs/r7_abc_30M outputs/r7_终评30区/细档_argmax/rl_ep${ep}.gif $ep argmax"
+done | xargs -P 10 -n 4 python tools/render_gif.py
+```
+
+注意：渲染必须 `endgame_reset_prob=0`（脚本已内置），否则约 30% 回合从预覆盖残局开始，
+GIF 只有 ~150 s 而不是完整 0→100%（r7 ep3/5/7/8 曾因此返工）。三维地形渲染网格为
+192×192（stage4 的 2880 m 区域约 15 m/格），由 `coverage_rl/animation.py` 的
+`TERRAIN_MESH_N` 控制。
+
+### 5. 5000s 判负对比图（outputs/结果一览/）
+
+```bash
+python tools/plot_5000s_rule.py
+```
+
+读 r6/r6ft（已归档 `outputs_archive/`）与 r7/r7ft 的 30 区 `metrics.csv` 加两条基线，
+出 4 张三方对比图。判负口径：`time_s ≥ 5000`、超时、出界都记失败。
+**CPP 区域扫掠 ≡ 摇摆云台扫掠**（sweep_gimbal：区域对齐往返航线 + 云台摆动），
+`cpp_region_30区` 与 `sweep_gimbal_region_30区` 数值完全一致，图里只画一条。
+
+### 6. 十分位耗时表（十分位耗时.csv）
+
+两步：探针逐局记录每 10% 覆盖的到达时刻 → 汇总成表。
+
+```bash
+# 探针（30 局，10 进程并行，CPU）
+for ep in $(seq 0 29); do echo "outputs/r7ft5M_abc $ep"; done \
+  | xargs -P 10 -n 2 python tools/decile_probe.py --tag r7ft
+
+# 汇总成表（可与 r7 的表逐段对比）
+python tools/decile_table.py --probe-dir outputs/decile_probe/r7ft --tag r7ft \
+    --metrics-csv outputs/r7_终评30区/细档_argmax/metrics.csv \
+    --out outputs/r7ft5M_终评30区/十分位耗时.csv \
+    --compare-csv outputs/r7_终评30区/十分位耗时.csv --compare-label r7
+```
+
+探针 JSON 是中间产物（`outputs/decile_probe/`，已 gitignore）；交付物是 `十分位耗时.csv`
+（行 = 地图，列 = 0→10%、…、90→100% 各段耗时 + 合计）。
+
+### 7. 脚本基线与贪心基线
+
+```bash
+# 两条脚本基线随评估同场生成（sweep_nadir 固定俯视 / sweep_gimbal 摇摆云台）
+python evaluate.py --model outputs/r7_abc_30M/model_final.zip \
+    --episodes 30 --seed 1000 --stage 4 --compare-baselines --no-plot \
+    --out-dir outputs/<某个评估目录>
+
+# 贪心基线（换区域/奖励/动作空间后必须重跑，数值与 region_hash 绑定）
+python greedy_benchmark.py --stage 4 --seeds 11 12 --out-dir outputs/greedy_benchmark_stage4
+```
+
+### 8. 训练曲线（plot_training.py）
+
+```bash
+python plot_training.py outputs/r7_abc_30M_train.log --out-dir outputs/r7_abc_30M/plots
+```
+
+从训练日志解析出 4 张图：成功率 vs 步数（标课程升阶段）、成功局均飞行时间、
+出界率/超时率、value_loss/approx_kl/clip_fraction/entropy。
+
+### 9. 地形预览（outputs/terrain_preview.png）
+
+```bash
+python plot_terrain.py --out outputs/terrain_preview.png
+```
+
+### 目录与保留约定
+
+- `outputs/` 只留**最新两次**训练目录（现为 `r7ft5M_abc`、`r7_abc_30M`）加终评与基线；
+  更早的一律移入 `outputs_archive/`（gitignored，不入库）。
+- 基线目录（`cpp_region_30区`、`sweep_*_region_30区`、`greedy_benchmark*`）**永久保留**在 `outputs/`。
+- 模型权重（`model_final.zip`）、`ckpt/`、训练日志（`outputs/*.log`）不入 git；
+  终评的 CSV/PNG 入库，GIF 只保留最新 R7 的（其余 `*.gif` gitignore，磁盘仍在）。
+- 中间产物（`traj_*.jsonl`、`outputs/decile_probe/`）一律 gitignore，可由上述命令复现。
 
 ## 安装
 

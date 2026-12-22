@@ -38,6 +38,8 @@ outputs/*.log
 
 # 逐局轨迹调试日志（量大,可从评估复现）
 traj_*.jsonl
+# 十分位探针中间产物（tools/decile_probe.py 生成,decile_table.py 汇总后即为交付表）
+outputs/decile_probe/
 outputs/r7_abc_30M/
 outputs/r7ft5M_abc/
 # 仓库瘦身:图片产物不入 git(磁盘保留)

@@ -38,3 +38,5 @@ outputs/*.log
 
 # 逐局轨迹调试日志（量大,可从评估复现）
 traj_*.jsonl
+outputs/r7_abc_30M/
+outputs/r7ft5M_abc/

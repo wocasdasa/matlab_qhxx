@@ -17,6 +17,15 @@ from matplotlib.patches import Patch  # noqa: E402
 MAX_FOOTPRINT_OUTLINES = 60
 
 
+def setup_cjk_fonts() -> None:
+    """结果图中文化：指定 CJK 字体并修正负号显示。"""
+    plt.rcParams["font.sans-serif"] = ["Noto Sans CJK SC", "DejaVu Sans", "sans-serif"]
+    plt.rcParams["axes.unicode_minus"] = False
+
+
+setup_cjk_fonts()
+
+
 def plot_episode(env, traj: List[Dict], path: str, title: str = "") -> None:
     """绘制一张带完整图例的任务结果图；traj 中每个决策点都对应一次成像。"""
     d = env.d
@@ -109,43 +118,43 @@ def plot_episode(env, traj: List[Dict], path: str, title: str = "") -> None:
 
     info = env._info()
     if info["is_success"]:
-        result = "SUCCESS"
+        result = "覆盖成功"
     elif info["time"] >= env.T_max:
-        result = "FAILED: time limit"
+        result = "失败：超时"
     else:
-        result = "FAILED: out of bounds"
+        result = "失败：出界"
     area_km2 = env.n_required * d * d / 1_000_000
     observed_km2 = int(((env.covered > 0) & env.required).sum()) * d * d / 1_000_000
     ax.set_title(
         f"{title} — {result}\n"
-        f"coverage={info['coverage_fraction'] * 100:.1f}%  "
-        f"observed={observed_km2:.2f}/{area_km2:.2f} km²  "
-        f"t={info['time']:.0f}/{env.T_max:.0f}s  images={len(imaging_points)}",
+        f"覆盖率={info['coverage_fraction'] * 100:.1f}%  "
+        f"已观测={observed_km2:.2f}/{area_km2:.2f} km²  "
+        f"t={info['time']:.0f}/{env.T_max:.0f}s  拍照={len(imaging_points)}次",
         fontsize=12,
     )
 
     handles = [
-        Patch(facecolor="#fdae61", label="Required but NOT covered"),
-        Patch(facecolor="#74add1", label="Covered exactly once"),
-        Patch(facecolor="#313695", label="Covered 2+ times"),
-        Patch(facecolor="#2ca02c", label="Current GSD-valid observation"),
-        Patch(facecolor="#999999", label="Current footprint / GSD-invalid"),
-        Patch(facecolor="#252525", label="No-fly zone"),
-        Line2D([0], [0], color="black", lw=2, ls=(0, (5, 3)), label="Target-region boundary"),
-        Line2D([0], [0], color="gray", lw=1.2, ls=(0, (2, 3)), label="Allowed-flight boundary"),
-        Line2D([0], [0], color="#d7301f", lw=1.4, label="UAV flight path"),
+        Patch(facecolor="#fdae61", label="需求但未覆盖"),
+        Patch(facecolor="#74add1", label="恰好覆盖 1 次"),
+        Patch(facecolor="#313695", label="覆盖 2 次及以上"),
+        Patch(facecolor="#2ca02c", label="当前观测（GSD 达标）"),
+        Patch(facecolor="#999999", label="当前足迹（GSD 不达标）"),
+        Patch(facecolor="#252525", label="禁飞区"),
+        Line2D([0], [0], color="black", lw=2, ls=(0, (5, 3)), label="目标区域边界"),
+        Line2D([0], [0], color="gray", lw=1.2, ls=(0, (2, 3)), label="允许飞行边界"),
+        Line2D([0], [0], color="#d7301f", lw=1.4, label="无人机航线"),
         Line2D([0], [0], marker="o", color="none", markerfacecolor="#6a3d9a",
-               markersize=6, label="UAV position when taking a photo"),
+               markersize=6, label="拍照时无人机位置"),
         Line2D([0], [0], marker="x", color="#c51b8a", lw=0,
-               markersize=6, label="Photo center on the ground"),
-        Patch(facecolor="none", edgecolor="dimgray", label="Photo footprint (60 sampled)"),
-        Patch(facecolor="none", edgecolor="#c51b8a", label="Last photo footprint"),
+               markersize=6, label="拍照地面中心"),
+        Patch(facecolor="none", edgecolor="dimgray", label="照片足迹（60 点采样）"),
+        Patch(facecolor="none", edgecolor="#c51b8a", label="最后一拍足迹"),
         Line2D([0], [0], marker="o", color="none", markerfacecolor="lime",
-               markeredgecolor="black", markersize=8, label="Start"),
+               markeredgecolor="black", markersize=8, label="起点"),
         Line2D([0], [0], marker="s", color="none", markerfacecolor="red",
-               markeredgecolor="black", markersize=8, label="End"),
+               markeredgecolor="black", markersize=8, label="终点"),
     ]
     ax.legend(handles=handles, loc="upper left", bbox_to_anchor=(1.02, 1.0),
-              frameon=True, fontsize=9, title="Map legend", title_fontsize=10)
+              frameon=True, fontsize=9, title="图例", title_fontsize=10)
     fig.savefig(path, dpi=150, bbox_inches="tight")
     plt.close(fig)

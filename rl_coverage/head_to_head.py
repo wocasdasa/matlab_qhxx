@@ -24,7 +24,7 @@ def load(path: str) -> dict[int, dict]:
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("r5_metrics")
-    p.add_argument("--cpp", default="outputs/r4_终评30区/细档_采样_区域基线/metrics.csv")
+    p.add_argument("--cpp", default="outputs/cpp_region_30区/metrics.csv")
     args = p.parse_args()
 
     rl = load(args.r5_metrics)

@@ -17,9 +17,12 @@ from matplotlib.patches import Patch  # noqa: E402
 from PIL import Image  # noqa: E402
 
 from .terrain import _bilinear_resample  # noqa: E402
+from .plotting import setup_cjk_fonts  # noqa: E402
 
-# 三维地形面板的网格边长：DEM 高度场统一重采样成 15×15 个节点
-TERRAIN_MESH_N = 15
+setup_cjk_fonts()
+
+# 三维地形面板的网格边长：DEM 高度场统一重采样成 TERRAIN_MESH_N×TERRAIN_MESH_N 个节点
+TERRAIN_MESH_N = 192  # 三维地形面板网格边长:192×192≈15m/格(stage4 2880m);67×67≈43m/格,15×15 实测贴地线悬浮 32m 仅调试用
 
 COLORS = {
     "outside": "#f2f2f2",
@@ -58,7 +61,7 @@ class CoverageGifWriter:
         """一次性预计算静态地形图层：2D 底图的山体阴影、3D 面板的降采样网格。
 
         地形在回合内不变，逐帧只重画动态元素（轨迹/无人机/光轴/足迹）。
-        三维面板用双线性重采样成 mesh_n×mesh_n（默认 15×15）的粗网格。
+        三维面板用双线性重采样成 mesh_n×mesh_n（默认 192×192≈15m/格）的网格。
         """
         d = env.d
         xs = np.linspace(0.5 * d, (env.nx - 0.5) * d, mesh_n)
@@ -166,23 +169,27 @@ class CoverageGifWriter:
         info = env._info()
         area = env.n_required * d * d / 1_000_000
         observed = int(((env.covered > 0) & env.required).sum()) * d * d / 1_000_000
+        reason_zh = {
+            "running": "进行中", "success": "覆盖完成",
+            "timeout": "超时判负", "out_of_bounds": "出界判负",
+        }.get(env.termination_reason, env.termination_reason)
         ax.set_title(
-            f"Gimbal-assisted coverage — {env.termination_reason}\n"
-            f"coverage={info['coverage_fraction'] * 100:.1f}%  "
-            f"observed/required={observed:.2f}/{area:.2f} km²  "
-            f"t={env.t:.0f}s  steps={env.steps}\n"
-            f"pitch={math.degrees(env.pitch):.1f}°  yaw={math.degrees(env.yaw):.1f}°  "
-            f"max GSD={env.cfg.max_gsd_m:.2f} m",
+            f"云台辅助覆盖 — {reason_zh}\n"
+            f"覆盖率={info['coverage_fraction'] * 100:.1f}%  "
+            f"已观测/需求={observed:.2f}/{area:.2f} km²  "
+            f"t={env.t:.0f}s  步数={env.steps}\n"
+            f"俯仰={math.degrees(env.pitch):.1f}°  偏航={math.degrees(env.yaw):.1f}°  "
+            f"最大GSD={env.cfg.max_gsd_m:.2f} m",
             fontsize=10,
         )
         handles = [
-            Patch(facecolor=COLORS["required"], label="Required / uncovered"),
-            Patch(facecolor=COLORS["covered"], label="Covered history"),
-            Patch(facecolor=COLORS["valid"], label="Current GSD-valid observation"),
-            Patch(facecolor=COLORS["invalid"], label="Current footprint / GSD-invalid"),
-            Patch(facecolor=COLORS["nfz"], label="No-fly zone"),
-            Line2D([0], [0], color="#d7301f", lw=1.5, label="UAV trajectory"),
-            Line2D([0], [0], color="#6a3d9a", lw=1.6, label="Optical-axis direction"),
+            Patch(facecolor=COLORS["required"], label="需求 / 未覆盖"),
+            Patch(facecolor=COLORS["covered"], label="已覆盖历史"),
+            Patch(facecolor=COLORS["valid"], label="当前观测（GSD 达标）"),
+            Patch(facecolor=COLORS["invalid"], label="当前足迹（GSD 不达标）"),
+            Patch(facecolor=COLORS["nfz"], label="禁飞区"),
+            Line2D([0], [0], color="#d7301f", lw=1.5, label="无人机轨迹"),
+            Line2D([0], [0], color="#6a3d9a", lw=1.6, label="光轴指向"),
         ]
         ax.legend(handles=handles, loc="upper left", fontsize=8,
                   frameon=True, framealpha=0.9)
@@ -242,11 +249,11 @@ class CoverageGifWriter:
         ax.set_box_aspect((1.0, 1.0, 0.45))
         ax.set_xticks([])
         ax.set_yticks([])
-        ax.set_zlabel("altitude (m)", fontsize=8)
+        ax.set_zlabel("海拔 (m)", fontsize=8)
         info = env._info()
         ax.set_title(
-            f"DEM terrain ({env.cfg.alt_mode} mode)\n"
-            f"z={info['z_uav']:.0f} m  AGL={info['agl']:.0f} m",
+            f"DEM 三维地形（{env.cfg.alt_mode} 模式）\n"
+            f"z={info['z_uav']:.0f} m  离地高度={info['agl']:.0f} m",
             fontsize=9,
         )
 

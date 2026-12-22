@@ -1,0 +1,10 @@
+{
+  "sweep_gimbal": {
+    "success_rate": 1.0,
+    "mean_time_success": 1636.7604999999999,
+    "median_time_all": 1421.3874999999998,
+    "median_coverage_all": 1.0,
+    "mean_repeat": 6.8840308000000014,
+    "mean_turn": 47.881973333333335
+  }
+}

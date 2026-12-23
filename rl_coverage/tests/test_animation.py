@@ -107,3 +107,50 @@ def test_static_plot_matches_completed_scripted_rollout(tmp_path) -> None:
     with Image.open(path) as image:
         assert image.format == "PNG"
         assert image.width > image.height
+
+
+def test_gif_and_static_titles_show_flight_path_length(tmp_path, monkeypatch) -> None:
+    """GIF 逐帧标题与静态 PNG 标题都应显示当前累计飞行路径长度（km）。"""
+    import matplotlib.pyplot as plt
+
+    CoverageGifWriter = _animation_api()
+    gif_titles: list[str] = []
+    png_titles: list[str] = []
+    orig_savefig = plt.Figure.savefig
+
+    def spy_savefig(self, *args, **kwargs):
+        title = self.axes[0].get_title()
+        if "云台辅助覆盖" in title:
+            gif_titles.append(title)
+        elif "ep0 (test)" in title:
+            png_titles.append(title)
+        return orig_savefig(self, *args, **kwargs)
+
+    monkeypatch.setattr(plt.Figure, "savefig", spy_savefig)
+
+    env = CoverageEnv(EnvConfig(), stage=4, seed=42)
+    env.reset(seed=42)
+    valid = np.flatnonzero(env.action_masks())
+    for _ in range(15):
+        env.step(int(valid[0]))
+    expected_km = f"{env.path_length / 1000.0:.2f}"
+    assert env.path_length > 0.0
+
+    writer = CoverageGifWriter(env, tmp_path / "with_path.gif", stride=1, fps=12)
+    try:
+        writer.capture()
+    finally:
+        writer.close()
+    assert gif_titles
+    assert f"飞行路径长度={expected_km} km" in gif_titles[-1]
+
+    env2 = CoverageEnv(EnvConfig(), stage=4, seed=43)
+    info, traj = run_scripted_episode(
+        env2, SweepPolicy(env2, sweep_gimbal=True), max_steps=30, reset_seed=1000,
+    )
+    png_path = tmp_path / "with_path.png"
+    plot_episode(env2, traj, str(png_path), title="rl ep0 (test)")
+    expected_png_km = f"{info['path_length_m'] / 1000.0:.2f}"
+    assert png_titles
+    assert f"飞行路径长度={expected_png_km} km" in png_titles[-1]
+    assert png_path.stat().st_size > 10_000

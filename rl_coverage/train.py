@@ -23,6 +23,7 @@ from sb3_contrib import MaskablePPO
 from stable_baselines3.common.callbacks import BaseCallback, CheckpointCallback
 from stable_baselines3.common.monitor import Monitor
 from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv, VecNormalize
+from stable_baselines3.common.utils import FloatSchedule
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from coverage_rl import CoverageEnv, EnvConfig  # noqa: E402
@@ -56,6 +57,14 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--no-gimbal", action="store_true", help="基线：云台锁定向下，步长取重叠上限")
     p.add_argument("--fixed-step", type=float, default=None, help="基线：固定步长时间 (s)")
     p.add_argument("--resume", type=str, default=None, help="从该模型继续训练")
+    p.add_argument("--learning-rate", type=float, default=None,
+                   help="初始学习率；--resume 时不给则沿用 checkpoint 学习率，给则覆盖 lr_schedule")
+    p.add_argument("--minimal-reward-kappa", type=float, default=None,
+                   help="极简 PBRS 奖励的时间/航程代价系数 κ（默认 None=沿用 EnvConfig 的 0.5）")
+    p.add_argument("--path-budget-m", type=float, default=0.0,
+                   help="r9 训练侧完整回合最大允许飞行航程(米)，>=预算判负；0=关闭（评估一律关闭）")
+    p.add_argument("--path-budget-penalty", type=float, default=1.0,
+                   help="r9 触发航程硬预算判负时额外扣的终端惩罚（默认 1.0）")
     p.add_argument("--ent-coef", type=float, default=0.01)
     p.add_argument("--ent-coef-end", type=float, default=0.001,
                    help="熵系数线性退火终点（从 --ent-coef 随训练进度线性降到该值）")
@@ -81,6 +90,12 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                    help="r7-B：凹势函数系数 α（默认 0=线性旧行为；建议 0.3~0.5）")
     p.add_argument("--endgame-reset-prob", type=float, default=0.0,
                    help="r7-C：训练回合以该概率重置为残局初态（仅最终阶段生效，默认 0=关）")
+    p.add_argument("--endgame-snapshot-dir", type=str, default="",
+                   help="r8-B：真实轨迹残局 .npz 目录；仅训练 reset 使用")
+    p.add_argument("--endgame-snapshot-fraction", type=float, default=0.0,
+                   help="r8-B：残局回合中真实快照占比 [0,1]，其余保留 r7 随机残局")
+    p.add_argument("--endgame-snapshot-time-limit", type=float, default=2500.0,
+                   help="r8-B：真实快照回合独立时限（秒），默认 2500，高于 r7 实测最大尾部 1714.6s")
     p.add_argument("--terrain", choices=("dem", "synthetic", "flat"), default="dem",
                    help="地形模式：dem=读 data 下的 DEM；synthetic=合成地形；flat=平地")
     p.add_argument("--dem-path", type=str, default=None, help="显式指定 DEM tif 路径")
@@ -91,6 +106,56 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     p.add_argument("--no-obs-terrain", action="store_true",
                    help="不在局部图里加入地形相对高度通道（回到 2 通道）")
     return p.parse_args(argv)
+
+
+def build_env_config(args: argparse.Namespace) -> EnvConfig:
+    """把 CLI 参数映射为 EnvConfig（纯函数，便于单测与复现）。"""
+    cfg = EnvConfig(gimbal_grid=args.gimbal_grid)
+    cfg.fine_pitch_step_deg = float(args.fine_pitch_step)
+    cfg.fine_yaw_step_deg = float(args.fine_yaw_step)
+    if args.no_gimbal:
+        cfg.lock_gimbal = True
+    if args.fixed_step is not None:
+        cfg.fixed_step_time = float(args.fixed_step)
+    cfg.w_time = float(args.w_time)
+    cfg.w_cov = float(args.w_cov)
+    cfg.bonus_success = float(args.bonus_success)
+    cfg.bonus_completion = min(float(args.bonus_completion), cfg.bonus_success)
+    cfg.penalty_oob = float(args.penalty_oob)
+    cfg.enforce_settle = bool(args.enforce_settle)
+    cfg.obs_feedback = bool(args.obs_feedback)
+    cfg.obs_residual = bool(args.obs_residual)
+    cfg.residual_reps = int(args.residual_reps)
+    cfg.endgame_potential_alpha = float(args.endgame_alpha)
+    cfg.endgame_reset_prob = float(args.endgame_reset_prob)
+    cfg.endgame_snapshot_dir = (
+        str(Path(args.endgame_snapshot_dir).expanduser().resolve())
+        if args.endgame_snapshot_dir else ""
+    )
+    cfg.endgame_snapshot_fraction = float(args.endgame_snapshot_fraction)
+    cfg.endgame_snapshot_time_limit_s = float(args.endgame_snapshot_time_limit)
+    cfg.path_budget_m = float(args.path_budget_m)
+    cfg.path_budget_terminal_penalty = float(args.path_budget_penalty)
+    if args.minimal_reward_kappa is not None:
+        cfg.minimal_reward_kappa = float(args.minimal_reward_kappa)
+    cfg.terrain.mode = args.terrain
+    cfg.terrain.target_relief_m = float(args.terrain_relief)
+    cfg.alt_mode = args.alt_mode
+    if args.dem_path:
+        cfg.terrain.dem_path = args.dem_path
+    cfg.obs_terrain = not args.no_obs_terrain
+    return cfg
+
+
+def apply_resume_learning_rate(model, learning_rate: float | None) -> None:
+    """--resume 后按参数覆盖学习率（同步改 lr_schedule 与 optimizer，不调会访问未初始化 _logger 的接口）。"""
+    if learning_rate is None:
+        return
+    lr = float(learning_rate)
+    model.learning_rate = lr
+    model.lr_schedule = FloatSchedule(lr)
+    for group in model.policy.optimizer.param_groups:
+        group["lr"] = lr
 
 
 def make_env(seed: int, rank: int, cfg: EnvConfig, stage: int) -> Callable[[], Monitor]:
@@ -170,6 +235,8 @@ class DiagnosticsCallback(BaseCallback):
         self._times: list[float] = []
         self._oob = 0
         self._timeout = 0
+        self._budget = 0
+        self._path_lengths: list[float] = []
         self._episodes = 0
 
     def _on_step(self) -> bool:
@@ -178,17 +245,26 @@ class DiagnosticsCallback(BaseCallback):
         for done, info in zip(dones, infos):
             if not done:
                 continue
+            # SB3 2.9.2 Monitor 把 env._info() 平铺在 done info 顶层（无 terminal_info 键），
+            # 这里保留 terminal_info 读取仅作防御性兜底
             env_info = info.get("terminal_info", info)
             if env_info.get("endgame_reset", False) or info.get("endgame_reset", False):
                 continue  # 残局课程回合不混入完整回合诊断
             self._episodes += 1
-            reason = info.get("termination_reason", "")
+            reason = env_info.get("termination_reason", info.get("termination_reason", ""))
+            is_success = env_info.get("is_success", info.get("is_success", False))
+            t_end = env_info.get("time", info.get("time"))
+            plen = env_info.get("path_length_m", info.get("path_length_m"))
             if reason == "out_of_bounds":
                 self._oob += 1
             elif reason == "timeout":
                 self._timeout += 1
-            if info.get("is_success") and "time" in info:
-                self._times.append(float(info["time"]))
+            elif reason == "path_budget":
+                self._budget += 1
+            if plen is not None:
+                self._path_lengths.append(float(plen) / 1000.0)
+            if is_success and t_end is not None:
+                self._times.append(float(t_end))
         return True
 
     def _on_rollout_end(self) -> None:
@@ -197,8 +273,14 @@ class DiagnosticsCallback(BaseCallback):
                                float(np.mean(self._times)) if self._times else 0.0)
             self.logger.record("diag/oob_rate", self._oob / self._episodes)
             self.logger.record("diag/timeout_rate", self._timeout / self._episodes)
+            self.logger.record("diag/path_budget_rate", self._budget / self._episodes)
+            self.logger.record(
+                "diag/path_length_km_mean",
+                float(np.mean(self._path_lengths)) if self._path_lengths else 0.0,
+            )
         self._times.clear()
-        self._oob = self._timeout = self._episodes = 0
+        self._path_lengths.clear()
+        self._oob = self._timeout = self._budget = self._episodes = 0
 
 
 def main() -> None:
@@ -206,30 +288,7 @@ def main() -> None:
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    cfg = EnvConfig(gimbal_grid=args.gimbal_grid)
-    cfg.fine_pitch_step_deg = float(args.fine_pitch_step)
-    cfg.fine_yaw_step_deg = float(args.fine_yaw_step)
-    if args.no_gimbal:
-        cfg.lock_gimbal = True
-    if args.fixed_step is not None:
-        cfg.fixed_step_time = float(args.fixed_step)
-    cfg.w_time = float(args.w_time)
-    cfg.w_cov = float(args.w_cov)
-    cfg.bonus_success = float(args.bonus_success)
-    cfg.bonus_completion = min(float(args.bonus_completion), cfg.bonus_success)
-    cfg.penalty_oob = float(args.penalty_oob)
-    cfg.enforce_settle = bool(args.enforce_settle)
-    cfg.obs_feedback = bool(args.obs_feedback)
-    cfg.obs_residual = bool(args.obs_residual)
-    cfg.residual_reps = int(args.residual_reps)
-    cfg.endgame_potential_alpha = float(args.endgame_alpha)
-    cfg.endgame_reset_prob = float(args.endgame_reset_prob)
-    cfg.terrain.mode = args.terrain
-    cfg.terrain.target_relief_m = float(args.terrain_relief)
-    cfg.alt_mode = args.alt_mode
-    if args.dem_path:
-        cfg.terrain.dem_path = args.dem_path
-    cfg.obs_terrain = not args.no_obs_terrain
+    cfg = build_env_config(args)
 
     vec_cls = SubprocVecEnv if args.vec_env == "subproc" else DummyVecEnv
     env = vec_cls([
@@ -275,7 +334,10 @@ def main() -> None:
         f"oob={cfg.penalty_oob} settle={cfg.enforce_settle} "
         f"obs_fb={cfg.obs_feedback} obs_res={cfg.obs_residual}(K={cfg.residual_reps}) "
         f"endgame_alpha={cfg.endgame_potential_alpha} "
-        f"endgame_reset_prob={cfg.endgame_reset_prob}",
+        f"endgame_reset_prob={cfg.endgame_reset_prob} "
+        f"endgame_snapshots={cfg.endgame_snapshot_dir!r} "
+        f"snapshot_fraction={cfg.endgame_snapshot_fraction} "
+        f"snapshot_time_limit={cfg.endgame_snapshot_time_limit_s}s",
         flush=True,
     )
 
@@ -288,10 +350,15 @@ def main() -> None:
             print(f"[train] 警告：{stats_path} 不存在，奖励缩放统计量从头累计", flush=True)
         model = MaskablePPO.load(args.resume, env=env, device=device, seed=args.seed)
         model.batch_size = args.batch_size
+        apply_resume_learning_rate(model, args.learning_rate)
     else:
+        init_lr = (
+            float(args.learning_rate) if args.learning_rate is not None
+            else (1e-4 if args.bc_init else 3e-4)
+        )
         model = MaskablePPO(
             "MlpPolicy", env,
-            learning_rate=1e-4 if args.bc_init else 3e-4,
+            learning_rate=init_lr,
             n_steps=1024,
             batch_size=args.batch_size, n_epochs=10, gamma=0.99, gae_lambda=0.95,
             clip_range=0.2, ent_coef=args.ent_coef, vf_coef=0.5, max_grad_norm=0.5,
@@ -302,6 +369,21 @@ def main() -> None:
             apply_bc_init(model, args.bc_init)
             print(f"[train] BC 初始化权重来自 {args.bc_init}（新流程，lr=1e-4）",
                   flush=True)
+
+    if args.resume and args.ent_coef != args.ent_coef_end:
+        print(
+            f"[train] 注意：--resume 时 learn() 默认将 num_timesteps 归零，熵退火会从 "
+            f"{args.ent_coef} 重新退火到 {args.ent_coef_end}（恒定熵系数请令两者相等）",
+            flush=True,
+        )
+    initial_lr = float(model.lr_schedule(1.0))
+    print(
+        f"[train] overrides path_budget_m={cfg.path_budget_m}m "
+        f"budget_penalty={cfg.path_budget_terminal_penalty} "
+        f"kappa={cfg.minimal_reward_kappa} lr={initial_lr} "
+        f"ent_coef={args.ent_coef}->{args.ent_coef_end}",
+        flush=True,
+    )
 
     save_freq = max(400_000 // args.n_envs, 1)
     callbacks = [
@@ -329,6 +411,9 @@ def main() -> None:
         cnn_width=args.cnn_width,
         features_dim=args.features_dim,
         hidden_width=args.hidden_width,
+        learning_rate=float(initial_lr),
+        ent_coef=float(args.ent_coef),
+        ent_coef_end=float(args.ent_coef_end),
     )
     with open(out_dir / "config.json", "w", encoding="utf-8") as f:
         json.dump(config, f, ensure_ascii=False, indent=2)

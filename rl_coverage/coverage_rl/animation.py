@@ -172,12 +172,15 @@ class CoverageGifWriter:
         reason_zh = {
             "running": "进行中", "success": "覆盖完成",
             "timeout": "超时判负", "out_of_bounds": "出界判负",
+            "path_budget": "超预算判负",
         }.get(env.termination_reason, env.termination_reason)
+        pl_km = float(info.get("path_length_m", env.cfg.V * env.t)) / 1000.0
         ax.set_title(
             f"云台辅助覆盖 — {reason_zh}\n"
-            f"覆盖率={info['coverage_fraction'] * 100:.1f}%  "
-            f"已观测/需求={observed:.2f}/{area:.2f} km²  "
-            f"t={env.t:.0f}s  步数={env.steps}\n"
+            f"飞行路径长度={pl_km:.2f} km  "
+            f"覆盖率={info['coverage_fraction'] * 100:.1f}%\n"
+            f"t={env.t:.0f}s  步数={env.steps}  "
+            f"已观测/需求={observed:.2f}/{area:.2f} km²\n"
             f"俯仰={math.degrees(env.pitch):.1f}°  偏航={math.degrees(env.yaw):.1f}°  "
             f"最大GSD={env.cfg.max_gsd_m:.2f} m",
             fontsize=10,
@@ -194,7 +197,7 @@ class CoverageGifWriter:
         ax.legend(handles=handles, loc="upper left", fontsize=8,
                   frameon=True, framealpha=0.9)
         self._draw_terrain_panel()
-        self._figure.subplots_adjust(left=0.07, right=0.98, bottom=0.10, top=0.84,
+        self._figure.subplots_adjust(left=0.07, right=0.98, bottom=0.10, top=0.80,
                                      wspace=0.15)
 
     def _draw_terrain_panel(self) -> None:

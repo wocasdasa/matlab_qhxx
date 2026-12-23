@@ -2,7 +2,7 @@
 """r5 验收对打：RL(BC+PPO) vs 方向优化 CPP 基线，逐局对比 + ep6 单列。
 
 用法: head_to_head.py <r5_metrics.csv> [--cpp <cpp_metrics.csv>] [--ep6 6]
-metrics.csv 列名与 evaluate._metric_row 一致（23 列）。收官 99→100% 用时
+metrics.csv 列名与 evaluate._metric_row 一致（24 列）。收官 99→100% 用时
 需要 traj 逐帧数据，由报告流程另行从 traj jsonl 统计，本脚本不读 traj。
 """
 

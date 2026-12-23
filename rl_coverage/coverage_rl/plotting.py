@@ -119,16 +119,20 @@ def plot_episode(env, traj: List[Dict], path: str, title: str = "") -> None:
     info = env._info()
     if info["is_success"]:
         result = "覆盖成功"
+    elif env.termination_reason == "path_budget":
+        result = "失败：航程超限"
     elif info["time"] >= env.T_max:
         result = "失败：超时"
     else:
         result = "失败：出界"
     area_km2 = env.n_required * d * d / 1_000_000
     observed_km2 = int(((env.covered > 0) & env.required).sum()) * d * d / 1_000_000
+    pl_km = float(info.get("path_length_m", env.cfg.V * env.t)) / 1000.0
     ax.set_title(
         f"{title} — {result}\n"
+        f"飞行路径长度={pl_km:.2f} km  "
         f"覆盖率={info['coverage_fraction'] * 100:.1f}%  "
-        f"已观测={observed_km2:.2f}/{area_km2:.2f} km²  "
+        f"已观测={observed_km2:.2f}/{area_km2:.2f} km²\n"
         f"t={info['time']:.0f}/{env.T_max:.0f}s  拍照={len(imaging_points)}次",
         fontsize=12,
     )

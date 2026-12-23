@@ -51,6 +51,7 @@ import gymnasium as gym
 import numpy as np
 from gymnasium import spaces
 
+from .endgame import list_endgame_snapshots, load_endgame_snapshot, restore_endgame_snapshot
 from .terrain import Terrain, TerrainConfig, build_terrain
 
 DEG = math.pi / 180.0
@@ -172,6 +173,14 @@ class EnvConfig:
     endgame_reset_prob: float = 0.0  # 训练时以该概率把回合重置为"已预覆盖、只剩几个残簇"的残局
     endgame_max_clusters: int = 5    # 残局最多保留的残簇个数
     endgame_max_cluster_cells: int = 12  # 每个残簇最多格数
+    # ---- r8-B 真实残局课程（默认空/0=纯 r7 行为） ----
+    endgame_snapshot_dir: str = ""      # 真实轨迹残局 .npz 目录；仅训练 reset 使用
+    endgame_snapshot_fraction: float = 0.0  # 已选残局回合中真实快照占比，其余仍走 r7 随机残局
+    endgame_snapshot_time_limit_s: float = 2500.0  # 真实快照独立时限；r7 实测尾部最大 1714.6s
+    # ---- r9 路径长度硬预算（默认 0=关闭，仅训练用；evaluate 强制清零） ----
+    # 仿真空速恒定 V，累计弧长 path_length = V·t 严格成立；预算只约束完整回合（残局回合沿用各自 T_max）
+    path_budget_m: float = 0.0              # 完整回合最大允许飞行弧长(米)，>= 预算即判负；0=关闭
+    path_budget_terminal_penalty: float = 1.0  # 超预算判负额外扣的终端分（与出界 -1 对称）
 
     @staticmethod
     def _angles_with_endpoint(lo: float, hi: float, step: float) -> np.ndarray:
@@ -213,12 +222,15 @@ class EnvConfig:
         只接受 EnvConfig 的字段名，其余键（步数、日志统计等）忽略。
         细档步长成为可配置项之前保存的配置里没有这两个键，那时 fine 档固定是 3°/5°，
         所以这里按旧默认值补上，而不是按当前默认值（否则旧模型会对不上动作空间）。
+        path_budget_m 属于训练侧硬约束，按存档重建环境一律清零；训练若需预算请用
+        train.build_env_config 从 CLI 显式构建。
         """
         known = {f.name for f in fields(cls)}
         values = {key: value for key, value in saved.items() if key in known}
         if values.get("gimbal_grid", "coarse") == "fine":
             values.setdefault("fine_pitch_step_deg", cls.LEGACY_FINE_PITCH_STEP_DEG)
             values.setdefault("fine_yaw_step_deg", cls.LEGACY_FINE_YAW_STEP_DEG)
+        values["path_budget_m"] = 0.0
         return cls(**values)
 
 
@@ -242,6 +254,18 @@ class CoverageEnv(gym.Env):
             raise ValueError("gsd_nadir_m 必须为正数")
         if c.max_gsd_m < c.gsd_nadir_m:
             raise ValueError("max_gsd_m 不能小于 gsd_nadir_m，否则正下视也无效")
+        if not 0.0 <= c.endgame_snapshot_fraction <= 1.0:
+            raise ValueError("endgame_snapshot_fraction 必须在 [0,1]")
+        if c.endgame_snapshot_fraction > 0.0 and not c.endgame_snapshot_dir:
+            raise ValueError("endgame_snapshot_fraction>0 时必须提供 endgame_snapshot_dir")
+        if c.endgame_snapshot_time_limit_s <= 0.0:
+            raise ValueError("endgame_snapshot_time_limit_s 必须为正数")
+        if not math.isfinite(c.path_budget_m) or c.path_budget_m < 0.0:
+            raise ValueError("path_budget_m 必须是非负有限数（0 表示关闭硬预算）")
+        if (not math.isfinite(c.path_budget_terminal_penalty)
+                or c.path_budget_terminal_penalty < 0.0):
+            raise ValueError("path_budget_terminal_penalty 必须是非负有限数")
+        self._endgame_snapshot_paths = None
         self.d = c.cell_size
         self.delta = max(c.min_step_m, c.V * (c.gimbal_angle_res_deg / c.omega_pitch_deg))
         # 最短步长时间：相机最小拍摄间隔 = delta / V，保证没有"零步长原地连拍"的动作
@@ -504,20 +528,52 @@ class CoverageEnv(gym.Env):
         self.episode_stage = self.stage
         self.episode_cov_target = self._cov_target_for(self.episode_stage)  # 门槛随本回合阶段冻结
         rng = np.random.default_rng(self.np_random.integers(0, 2**32 - 1))
+        final_stage = self.episode_cov_target >= 1.0 - 1e-9
+        snapshot_mode = bool(
+            final_stage
+            and self.cfg.endgame_reset_prob > 0.0
+            and self.cfg.endgame_snapshot_dir
+            and self.cfg.endgame_snapshot_fraction > 0.0
+        )
+        use_endgame = False
+        snapshot = None
+        if snapshot_mode:
+            use_endgame = float(rng.random()) < self.cfg.endgame_reset_prob
+            if use_endgame and float(rng.random()) < self.cfg.endgame_snapshot_fraction:
+                if self._endgame_snapshot_paths is None:
+                    self._endgame_snapshot_paths = list_endgame_snapshots(
+                        self.cfg.endgame_snapshot_dir
+                    )
+                index = int(rng.integers(0, len(self._endgame_snapshot_paths)))
+                snapshot = load_endgame_snapshot(self._endgame_snapshot_paths[index])
+                # 用局部 generator 重建原区域，绝不能覆盖 worker 的外层 np_random；
+                # 否则抽到同一快照的不同 rank 会在后续自动 reset 中长期同步。
+                snapshot_random, _ = gym.utils.seeding.np_random(snapshot.reset_seed)
+                rng = np.random.default_rng(
+                    snapshot_random.integers(0, 2**32 - 1)
+                )
         self._make_region(rng)
         self.endgame_reset = False
-        if (self.episode_cov_target >= 1.0 - 1e-9
-                and self.cfg.endgame_reset_prob > 0.0
-                and float(rng.random()) < self.cfg.endgame_reset_prob):
-            self._init_endgame_state(rng)
-            self.endgame_reset = True
-            # 残局时限按残格比例回标(2.0 系数+1000s 地板):否则整局 T_max≈27.7ks 下
-            # 残局(几十格)的 κ·Δt/T_max 时间压力被稀释约两个数量级,会学出慢收官。
-            # 地板 1000s 依据实测:CPP 收尾 seed5 残局需 865s,RL 冠军残局 99→100% 均 ~800s;
-            # 给 500s 会让优秀策略在必败局里训练,梯度反而学出放弃。
-            remaining = self.n_required - self.cover_count
-            self.T_max = max(1000.0, 2.0 * self.T_max * remaining / max(self.n_required, 1))
+        if snapshot is None:
+            legacy_endgame = (
+                use_endgame if snapshot_mode else (
+                    final_stage
+                    and self.cfg.endgame_reset_prob > 0.0
+                    and float(rng.random()) < self.cfg.endgame_reset_prob
+                )
+            )
+            if legacy_endgame:
+                self._init_endgame_state(rng)
+                self.endgame_reset = True
+                # 残局时限按残格比例回标(2.0 系数+1000s 地板):否则整局 T_max≈27.7ks 下
+                # 残局(几十格)的 κ·Δt/T_max 时间压力被稀释约两个数量级,会学出慢收官。
+                # 地板 1000s 依据实测:CPP 收尾 seed5 残局需 865s,RL 冠军残局 99→100% 均 ~800s;
+                # 给 500s 会让优秀策略在必败局里训练,梯度反而学出放弃。
+                remaining = self.n_required - self.cover_count
+                self.T_max = max(1000.0, 2.0 * self.T_max * remaining / max(self.n_required, 1))
         self.t = 0.0
+        self.path_length = 0.0
+        self.succeeded = False
         self._prev_rho = self.cover_count / max(self.n_required, 1)
         self._prev_t = 0.0
         self.steps = 0
@@ -539,6 +595,12 @@ class CoverageEnv(gym.Env):
         self.last_completion = 0.0
         self.termination_reason = "running"
         self.traj: List[Dict] = []
+        if snapshot is not None:
+            restore_endgame_snapshot(self, snapshot)
+            # 真实快照含数百残格，不能沿用随机小残簇的残格比例公式。
+            self.T_max = float(self.cfg.endgame_snapshot_time_limit_s)
+            self._prev_rho = self.cover_count / max(self.n_required, 1)
+            self._prev_t = 0.0
         self._record(new_cells=0, repeat=0, reward=0.0, done=False)
         return self._get_obs(), self._info()
 
@@ -547,10 +609,11 @@ class CoverageEnv(gym.Env):
         return dict(
             coverage_fraction=float(frac),
             time=float(self.t),
+            path_length_m=float(self.path_length),
             steps=int(self.steps),
             turn_total=float(self.turn_total),
             repeat_rate=float(self.repeat_cells / max(self.n_required, 1)),
-            is_success=bool(frac >= self.episode_cov_target),
+            is_success=bool(self.succeeded),
             coverage_target=float(self.episode_cov_target),
             stage=int(self.episode_stage),
             region_kind=self.region_kind,
@@ -669,6 +732,7 @@ class CoverageEnv(gym.Env):
         "outside_region_count", "nfz_valid_count", "outside_required_count",
         "last_new_cells", "last_rejected_cells", "last_shaping", "last_completion",
         "termination_reason", "z_uav", "_prev_rho", "_prev_t", "endgame_reset",
+        "path_length", "succeeded",
     )
 
     def save_state(self) -> Dict[str, object]:
@@ -696,7 +760,9 @@ class CoverageEnv(gym.Env):
     def probe(self, action) -> Tuple[float, bool, bool, int, str, np.ndarray]:
         """试算一步，不改变环境状态。
 
-        返回 (即时奖励, 是否达成目标, 是否截断, 新增有效格, 终止原因, 本步到达位置)。
+        返回 (即时奖励, 是否终止 terminated, 是否截断 truncated, 新增有效格, 终止原因, 本步到达位置)。
+        第二元对应 gym step 的 terminated：仅达成目标或超预算判负时为 True；超时/出界走 truncated，
+        此时第二元为 False、第三元为 True。是否达成目标请看第五元是否为 'success'。
         """
         snap = self.save_state()
         try:
@@ -924,6 +990,7 @@ class CoverageEnv(gym.Env):
         self.pitch = pitch_fire
         self.yaw = yaw_fire
         self.t += t_arrival
+        self.path_length += arc_len
         self.steps += 1
         self.turn_total += abs(phi)
         self.z_uav = self.z_at(new_pos[0], new_pos[1])
@@ -935,13 +1002,23 @@ class CoverageEnv(gym.Env):
 
         # ---------------- 奖励 ----------------
         frac_cov = self.cover_count / max(self.n_required, 1)
-        terminated = bool(frac_cov >= self.episode_cov_target)
+        over_budget = bool(
+            c.path_budget_m > 0.0
+            and not self.endgame_reset
+            and self.path_length >= c.path_budget_m
+        )
+        # 与评估“t < 5000s 才算成功”同口径：恰好到预算线（>=）即判负，优先于覆盖成功。
+        self.succeeded = bool(frac_cov >= self.episode_cov_target and not over_budget)
+        terminated = bool(self.succeeded or over_budget)
         truncated = False
         out = not self._in_bounds(np.array(new_pos[0]), np.array(new_pos[1]))
         if out:
             truncated = True
         if self.t >= self.T_max:
             truncated = True
+        if over_budget:
+            # 必须是 terminated 而非 truncated，否则 SB3 标 TimeLimit.truncated 并对末态价值自举。
+            truncated = False
 
         if c.minimal_reward:
             # r6 极简（PBRS，Ng et al. 1999）：整条奖励就是一个势函数差分
@@ -955,7 +1032,7 @@ class CoverageEnv(gym.Env):
             reward = psi_new - psi_old
             reward -= c.minimal_reward_kappa * (self.t - self._prev_t) / max(self.T_max, 1e-9)
             reward -= penalty_invalid
-            if terminated and not out:
+            if self.succeeded and not out:
                 reward += 1.0
             elif out:
                 reward -= 1.0
@@ -972,15 +1049,20 @@ class CoverageEnv(gym.Env):
             phi_new = 0.0 if out else self._potential(frac_cov)
             self.last_shaping = phi_new - phi_old
             reward += self.last_shaping
-            if terminated and not out:
+            if self.succeeded and not out:
                 self.last_completion = c.bonus_completion * max(0.0, 1.0 - self.t / max(self.T_max, 1e-9))
             else:
                 self.last_completion = 0.0
             reward += self.last_completion
 
+        if over_budget:
+            reward -= c.path_budget_terminal_penalty
+
         self._prev_rho = frac_cov
         self._prev_t = self.t
-        if terminated:
+        if over_budget:
+            self.termination_reason = "path_budget"
+        elif self.succeeded:
             self.termination_reason = "success"
         elif out:
             self.termination_reason = "out_of_bounds"

@@ -58,6 +58,10 @@ def resolve_eval_config(args: argparse.Namespace) -> EnvConfig:
         values = vars(EnvConfig.from_saved_config(saved))
     # 残局课程只是训练时的初态分布，评估一律从完整区域开始
     values["endgame_reset_prob"] = 0.0
+    values["endgame_snapshot_dir"] = ""
+    values["endgame_snapshot_fraction"] = 0.0
+    # 航程硬预算同样只是训练侧约束；评估一律关闭，统一按 5000s 判负规则比较
+    values["path_budget_m"] = 0.0
     if args.gimbal_grid is not None:
         values["gimbal_grid"] = args.gimbal_grid
     return EnvConfig(**values)
@@ -183,6 +187,7 @@ def _metric_row(name: str, episode: int, env: CoverageEnv, info: dict) -> dict:
             round(info["reward_total"], 4) if "reward_total" in info else ""
         ),
         time_s=round(info["time"], 3),
+        path_length_m=round(info["path_length_m"], 1),
         steps=info["steps"],
         termination_reason=info["termination_reason"],
         repeat_rate=round(info["repeat_rate"], 6),

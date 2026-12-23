@@ -10,6 +10,7 @@ rl_coverage/
 ├─ coverage_rl/
 │  ├─ env.py         Gymnasium 环境：运动学、可达锥、云台、足迹、覆盖记账、奖励
 │  ├─ terrain.py     三维地形：DEM 读取、窗口选取、重采样、缓存、合成地形回退
+│  ├─ endgame.py      真实残局安全 NPZ：保存、区域/世界地形校验、状态恢复
 │  ├─ features.py    观测编码器（局部图卷积 + 全局图卷积 + 标量全连接）
 │  ├─ curriculum.py  课程学习回调
 │  └─ plotting.py    轨迹与覆盖图
@@ -22,7 +23,12 @@ rl_coverage/
 │  ├─ render_gif.py       单局三维 GIF 重渲（不重跑整场评估）
 │  ├─ plot_5000s_rule.py  30 区 5000s 判负规则三方对比图
 │  ├─ decile_probe.py     十分位耗时探针（逐局每 10% 覆盖到达时刻）
-│  └─ decile_table.py     十分位耗时表汇总（CSV + markdown + 对照）
+│  ├─ decile_table.py     十分位耗时表汇总（CSV + markdown + 对照）
+│  ├─ residual_probe.py   残格/残簇与尾部行为探针
+│  ├─ residual_summary.py 残格探针聚合（summary.json）
+│  ├─ origin_probe.py     事件级残格来源（未入足迹 / GSD / 遮挡）
+│  ├─ origin_summary.py   30 局起源汇总（summary.json）
+│  └─ collect_endgame_snapshots.py  从轨迹采集首次 90% 真实残局
 ├─ requirements.txt
 └─ outputs/          训练输出（自动创建）
 ```
@@ -33,10 +39,11 @@ rl_coverage/
 
 - **评估硬规则**：回合用时 ≥ 5000 s 一律判负（覆盖完成也不算），所有方法同一把尺。
 - **评估协议**：stage=4，reset_seed = 1000 + ep（共 30 个区域 ep0~ep29），argmax；
-  评估与渲染强制 `endgame_reset_prob=0`（残局课程只是训练初态分布，见下文「r7 收官增强」）。
+  评估强制 `endgame_reset_prob=0` 并清空真实残局快照目录/比例；渲染将 `endgame_reset_prob=0`，
+  使随机残局和真实快照分支都不可达（残局课程只是训练初态分布，见下文「r7 收官增强」）。
 - 图表中文标注依赖 Noto Sans CJK SC 字体：`sudo apt install fonts-noto-cjk`。
 
-### 1. 训练冠军模型 r7（30M 步）
+### 1. 训练前代冠军模型 r7（30M 步）
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python train.py \
@@ -49,7 +56,10 @@ CUDA_VISIBLE_DEVICES=0 python train.py \
 课程从 stage0 自动升到 stage4。产物：`model_final.zip`、`ckpt/`、`config.json`、训练日志
 （`CUDA_VISIBLE_DEVICES=0 ... 2>&1 | tee outputs/r7_abc_30M_train.log`）。
 
-### 2. r7ft 微调（5M 步，对照用；结论是不超越 r7，冠军仍是 r7）
+> 注：上面是“从头复现训练新建目录”的写法。按目录保留规则，已训好的 r7 模型目录与训练日志现已移至
+> `outputs_archive/r7_abc_30M` 和 `outputs_archive/r7_abc_30M_train.log`（下文引用旧 r7 权重时也用归档路径）。
+
+### 2. r7ft 微调（5M 步，对照用；不超越 r7）
 
 ```bash
 CUDA_VISIBLE_DEVICES=0 python train.py \
@@ -57,17 +67,171 @@ CUDA_VISIBLE_DEVICES=0 python train.py \
     --device cuda --start-stage 4 --gimbal-grid fine --batch-size 1024 --vec-env subproc \
     --no-reward-norm --obs-feedback --obs-residual \
     --endgame-alpha 0.4 --endgame-reset-prob 0.3 \
-    --resume outputs/r7_abc_30M/model_final.zip
+    --resume outputs_archive/r7_abc_30M/model_final.zip
 ```
 
 `--resume` 是追加训练，步数计数器从 0 重计；观测/奖励旗标必须与 r7 逐位一致。
 
-### 3. 30 区终评（metrics.csv / summary.json / 每局 PNG / GIF）
+### 2A. r8-B 真实残局课程（快照池、诊断、30M 续训）
+
+先从 r7 的 30 个固定评估区域采集首次达到 90% 覆盖的状态：
 
 ```bash
-python evaluate.py --model outputs/r7_abc_30M/model_final.zip \
+python tools/collect_endgame_snapshots.py outputs_archive/r7_abc_30M \
+    --episodes 30 --workers 10 --out-dir outputs/endgame_snapshots_r7
+```
+
+每局生成一个安全压缩 NPZ 和同名来源 JSON，另生成 `manifest.json`。采集目录不得已有 NPZ，
+以防不同模型或覆盖率的快照静默混池；需要重采时请先归档旧池或换新目录。NPZ 禁用 pickle，
+记录原 reset seed、覆盖/位姿和区域数组，并以 SHA256 绑定整幅世界地形；训练 reset 用局部随机
+生成器重建原区域并逐字段校验，不污染各 worker 后续自动 reset 的独立随机流。任何 DEM/区域不一致
+都会显式报错。该目录已 gitignore，可用上述命令重建。
+
+事件级漏扫诊断（默认输出 `outputs/origin_probe/`，已 gitignore）：
+
+```bash
+seq 0 29 | xargs -P 10 -I{} sh -c \
+  'OMP_NUM_THREADS=1 python tools/origin_probe.py outputs_archive/r7_abc_30M "$1"' sh {}
+python tools/origin_summary.py --probe-dir outputs/origin_probe
+```
+
+类别严格区分 `never_raw`（从未入几何足迹）、`gsd_reject`（入足迹但 GSD 未合格）、
+`blocked_reject`（GSD 合格但被遮挡）；“有效 required 却未覆盖”只作为环境异常断言，
+不能解释成“可拍未拍”。
+
+正式 B 臂从 r7 追加训练 **30M**，真实快照占已选残局回合的 70%，其余 30% 保留随机小残局：
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python train.py \
+    --timesteps 30000000 --n-envs 32 --out-dir outputs/r8b_real_endgame_30M \
+    --device cuda --start-stage 4 --gimbal-grid fine \
+    --fine-pitch-step 5 --fine-yaw-step 15 --batch-size 1024 --vec-env subproc \
+    --no-reward-norm --obs-feedback --obs-residual --residual-reps 8 \
+    --endgame-alpha 0.4 --endgame-reset-prob 0.3 \
+    --endgame-snapshot-dir outputs/endgame_snapshots_r7 \
+    --endgame-snapshot-fraction 0.7 --endgame-snapshot-time-limit 2500 \
+    --resume outputs_archive/r7_abc_30M/model_final.zip
+```
+
+真实快照回合独立限时 2500s、训练计时从零开始；0.5–1M 或更短运行只用于工程/行为冒烟，
+不作为效果消融。完成后用相同 30 区协议评估（报告/图表仍统一应用 ≥5000s 判负规则）：
+
+```bash
+python evaluate.py --model outputs/r8b_real_endgame_30M/model_final.zip \
+    --episodes 30 --seed 1000 --stage 4 --no-plot \
+    --out-dir outputs/r8b_终评30区
+```
+
+配置解析会自动禁用全部残局课程，不会从 90% 快照开始评估。
+
+**本次正式结果**：实际训练 30,015,488 步；5000s 同尺规则下 r8-B 30/30 成功，总时均值
+1771.1→1438.7s（−18.8%），0→90% 为 829.9→725.4s，90→100% 为 941.2→713.3s，
+90% 残簇数 36.9→25.8，`never_raw` 占比 78.3%→68.9%。总时 27/30 局改善、尾段 23/30 局改善；
+但总时 <1400s、尾部 <400s、残簇 <15、`never_raw` <60% 的原目标均未达到，不能称为问题已彻底解决。
+完整验收表、逐局退化和起源绝对数变化见 [漏扫与尾部耗时调研方案.md](漏扫与尾部耗时调研方案.md)。
+
+r8-B 的十分位、残格、起源和 5000s 对比图按下面命令复现（所有中间目录与 r7 分离；r7 终评已归档至 `outputs_archive/r7_终评30区/`）：
+
+```bash
+# 十分位：30 局逐局探针 → CSV + Markdown（含 r7 对照）
+seq 0 29 | xargs -P 6 -I{} sh -c \
+  'OMP_NUM_THREADS=1 python tools/decile_probe.py outputs/r8b_real_endgame_30M "$1" \
+   --tag r8b --out-dir outputs/decile_probe/r8b' sh {}
+python tools/decile_table.py --probe-dir outputs/decile_probe/r8b --tag r8b \
+  --metrics-csv outputs/r8b_终评30区/metrics.csv \
+  --out outputs/r8b_终评30区/十分位耗时.csv \
+  --compare-csv outputs_archive/r7_终评30区/十分位耗时.csv --compare-label r7 \
+  > outputs/r8b_终评30区/十分位耗时.md
+
+# 残格/残簇逐步与 80/90/95/100% 快照，再聚合为 summary.json
+seq 0 29 | xargs -P 6 -I{} sh -c \
+  'OMP_NUM_THREADS=1 python tools/residual_probe.py outputs/r8b_real_endgame_30M "$1" \
+   --tag r8b --out-dir outputs/residual_probe_r8b' sh {}
+python tools/residual_summary.py --probe-dir outputs/residual_probe_r8b \
+  --tag r8b --out outputs/residual_probe_r8b/summary.json
+
+# r7 对照如需重建，使用相同协议和独立目录，再运行同一个聚合器
+seq 0 29 | xargs -P 6 -I{} sh -c \
+  'OMP_NUM_THREADS=1 python tools/residual_probe.py outputs_archive/r7_abc_30M "$1" \
+   --tag r7 --out-dir outputs/residual_probe_r7' sh {}
+python tools/residual_summary.py --probe-dir outputs/residual_probe_r7 \
+  --tag r7 --out outputs/residual_probe_r7/summary.json
+
+# 事件级起源 + 汇总
+seq 0 29 | xargs -P 6 -I{} sh -c \
+  'OMP_NUM_THREADS=1 python tools/origin_probe.py outputs/r8b_real_endgame_30M "$1" \
+   --out-dir outputs/origin_probe_r8b' sh {}
+python tools/origin_summary.py --probe-dir outputs/origin_probe_r8b
+
+# 5000s 同尺三方对比图（CPP / 指定 RL / 固定俯视，默认输出到根目录 结果一览/ 根下，整理时移入对应模型子文件夹）
+python tools/plot_5000s_rule.py --only r8-B
+```
+
+交付表格为 `outputs/r8b_终评30区/十分位耗时.csv`、`.md`；5000s 对比图由 `plot_5000s_rule.py` 输出到项目根目录
+`结果一览/` 根下（精选页整理时可 `mv` 到对应模型子文件夹，如 `结果一览/r8-B/`；历史对比图本地保留在
+`outputs_archive/结果一览_旧版/`、不上传 git）；残格汇总为
+`outputs/residual_probe_r7/summary.json` 与 `outputs/residual_probe_r8b/summary.json`。
+逐格/逐步中间 JSON 及 `outputs/` 下全部产物均已 gitignore、不入库（本地保留）。
+
+r8-B 三维 GIF 与静态轨迹图已单独补渲（正式终评用了 `--no-plot` 未渲染）：`outputs/r8b_终评30区/rl_ep{0..9}.gif/.png`
+以及总时退化局 `rl_ep{15,21,22}.gif/.png`，与 r7 规格一致（480 帧、12fps、完整 0→100%、每局时长/步数/区域哈希均核对一致）。
+单局复现命令（渲染已内置 `endgame_reset_prob=0`）：
+
+```bash
+for ep in 0 1 2 3 4 5 6 7 8 9 15 21 22; do
+  echo "outputs/r8b_real_endgame_30M outputs/r8b_终评30区/rl_ep${ep}.gif $ep argmax"
+done | xargs -P 10 -n 4 python tools/render_gif.py
+```
+
+### 2B. r9 短路径约束（从 r8-B 各微调 5M 步）
+
+在 r8-B 基础上加“路径尽可能短”约束做小规模微调验证（每臂 5M 新步，`actual_timesteps=5,013,504`），不动 30M 训练：
+
+- **硬预算主臂 `r9_budget`**：`--path-budget-m 40000 --path-budget-penalty 1.0`（40 km ≈ 2061.9 s，κ 保持 0.5），超预算 `terminated=True` 判负扣 1 分。评估时 `path_budget_m` 强制清零（`from_saved_config` 与 `resolve_eval_config` 双重保证），仍按 5000 s 判负。
+- **高 κ 对照臂 `r9_kappa`**：`--minimal-reward-kappa 3.0`（无硬预算，`path_budget_m=0`）。
+- 微调公共超参：`--learning-rate 1e-4 --ent-coef 0.001 --ent-coef-end 0.001`（r8-B 原训练为 `lr=3e-4`、熵 `0.01→0.001`；恒定 `0.001` 避免 `--resume` 时熵退火从 0.01 重启）。
+
+一键复现两臂串行训练（GPU0）+ 30 区正式评估（CPU）：
+
+```bash
+bash backup_before_r9_path_20261223/run_r9_ft5M.sh
+```
+
+十分位尾段复现（CPU）：
+
+```bash
+for tag in r9_budget r9_kappa; do
+  seq 0 29 | xargs -P 12 -I{} sh -c \
+    'OMP_NUM_THREADS=1 .venv/bin/python tools/decile_probe.py outputs/'"$tag"'_ft5M "$1" --tag '"$tag"' --out-dir outputs/decile_probe/'"$tag" sh {}
+  .venv/bin/python tools/decile_table.py --probe-dir outputs/decile_probe/$tag --tag $tag \
+    --metrics-csv outputs/${tag}_ft5M_终评30区/metrics.csv \
+    --out outputs/${tag}_ft5M_终评30区/十分位耗时.csv \
+    --compare-csv outputs/r8b_终评30区/十分位耗时.csv --compare-label r8-B \
+    > outputs/${tag}_ft5M_终评30区/十分位耗时.md
+done
+```
+
+**本轮 5M 实测结论**（30 区 stage4、5000 s 判负，两臂 `region_hash` 与 r8-B 30/30 一致；两臂 30/30 成功，故“全 30 局”与“成功局”分母相同）：
+
+| 模型 | 5000s 达标 | 仿真覆盖成功 | 平均航程 (km) | 中位航程 (km) | 最差航程 (km) | 平均用时 (s) | 最差用时 (s) | 90→100% 均时 (s) | `repeat_rate` 均值 | `turn_total` 均值 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| r8-B 基线 | 30/30 | 30/30 | 27.91 | 27.76 | 47.61 | 1438.7 | 2454.0 | 713.3 | 3.58 | 135.40 |
+| r9_budget（40 km 硬预算） | 30/30 | 30/30 | 24.51（−12.2%） | 24.44 | 37.31 | 1263.3 | 1923.0 | 564.2 | 2.91 | 120.57 |
+| r9_kappa（κ=3.0） | 30/30 | 30/30 | 24.10（−13.7%） | 25.08 | 35.24 | 1242.1 | 1816.4 | 553.7 | 3.15 | 119.87 |
+
+- 两臂均 25/30 局航程缩短；r8-B 航程用 `19.4 × time_s` 精确换算。
+- **未达标/未测项**：90→100% 段均时降到 564.2 / 553.7 s（<400 s 仅 5/30、6/30 局），未达早先“尾部 <400 s”目标；残簇数 `<15` 与 `never_raw <60%` 本轮未跑残格/起源探针，不下结论；高 κ 臂 `reward_total` 按 κ=3.0 计，不可跨臂直接比该列。
+- 设计与完整实测记录见 [r9_短路径约束设计.md](r9_短路径约束设计.md)。注意本轮未设“仅改 lr=1e-4/熵 0.001 而不改奖励”的第三对照臂，不能把全部降幅唯一归因于预算或 κ。
+
+### 3. 30 区终评（metrics.csv / summary.json / 每局 PNG / GIF）
+
+> r7 的正式终评已归档至本地 `outputs_archive/r7_终评30区/`（63 个文件完整保留，不上传 git）。
+> 若要重跑复现，请把 `--out-dir` 改成新目录，避免覆盖归档记录。
+
+```bash
+python evaluate.py --model outputs_archive/r7_abc_30M/model_final.zip \
     --episodes 30 --seed 1000 --stage 4 \
-    --out-dir outputs/r7_终评30区/细档_argmax \
+    --out-dir outputs/r7_终评30区_重跑/细档_argmax \
     --visual-episodes 10 --gif --gif-max-frames 480
 ```
 
@@ -80,11 +244,12 @@ CPU 即可跑。加 `--compare-baselines` 可同场跑两条脚本基线（同�
 评估的 `--gif` 只渲染前 `--visual-episodes` 局；补渲/重渲指定局：
 
 ```bash
-python tools/render_gif.py outputs/r7_abc_30M /tmp/ep3.gif 3 argmax
+python tools/render_gif.py outputs_archive/r7_abc_30M /tmp/ep3.gif 3 argmax
 
-# 批量 10 局、10 进程并行（CPU，约 45 分钟）:
+# 批量 10 局、10 进程并行（CPU；输出到新目录 /tmp/r7_gif/ 避免覆盖归档原图）:
+mkdir -p /tmp/r7_gif
 for ep in $(seq 0 9); do
-  echo "outputs/r7_abc_30M outputs/r7_终评30区/细档_argmax/rl_ep${ep}.gif $ep argmax"
+  echo "outputs_archive/r7_abc_30M /tmp/r7_gif/rl_ep${ep}.gif $ep argmax"
 done | xargs -P 10 -n 4 python tools/render_gif.py
 ```
 
@@ -93,14 +258,35 @@ GIF 只有 ~150 s 而不是完整 0→100%（r7 ep3/5/7/8 曾因此返工）。�
 192×192（stage4 的 2880 m 区域约 15 m/格），由 `coverage_rl/animation.py` 的
 `TERRAIN_MESH_N` 控制。
 
-### 5. 5000s 判负对比图（outputs/结果一览/）
+### 5. 结果一览（项目根目录 `结果一览/`）与 5000s 判负对比图
 
 ```bash
+# 默认渲染全部可找到的模型（自动回退到 outputs_archive/ 找已归档 r7 的 CSV）
 python tools/plot_5000s_rule.py
+
+# 只渲染关键词命中的模型（写入根目录 结果一览/）
+python tools/plot_5000s_rule.py --only r9
 ```
 
-读 r6/r6ft（已归档 `outputs_archive/`）与 r7/r7ft 的 30 区 `metrics.csv` 加两条基线，
-出 4 张三方对比图。判负口径：`time_s ≥ 5000`、超时、出界都记失败。
+**根目录 `结果一览/`（`rl_coverage/结果一览/`，不在 `outputs/` 内）是精选展示区（按方法分子文件夹，轻量 GIF 与对应 PNG 成对放置）**：
+
+- **5 个方法子文件夹**：`r9_budget/`、`r9_kappa/`（最近两次训练测评）以及 `r8-B/`（RL 冠军基线）、`sweep_gimbal/`（摇摆云台 ≡ CPP）、`sweep_nadir/`（固定俯视）三组基线；
+- **每个子文件夹的内容**：`ep0–ep9` 共 10 个轻量 GIF + **对应的 10 张原分辨率静态 PNG 原图副本**（同 stem 一一对应，如 `r9budget_ep0.gif` 配 `r9budget_ep0.png`；画廊里点击 GIF 即可打开对应 PNG）；
+- **5000s 判负三方对比图**：`r9_budget/r9budget_5000s规则_三方对比.png`、`r9_kappa/r9kappa_5000s规则_三方对比.png`（放在对应模型子文件夹里；`plot_5000s_rule.py --only <关键词>` 新生成的图先落在 `结果一览/` 根下，整理时 `mv` 进对应子文件夹）；
+- **索引页**：根目录只放 `结果一览/README.md`（GitHub 进入该目录自动渲染，内嵌汇总表、2 张三方对比图与 5 组画廊链接），不混放散图。
+
+为控制云端体积，子文件夹里的 GIF 是从本地全质量原图压缩的**轻量展示副本**（宽 960 px、隔帧抽取保持原播放速度、
+共享 128 色调色板，单张约 0.59–1.29 MB，50 张合计 44.67 MB）；同时放入的**对应 PNG 保留原分辨率**（单张 0.34–1.05 MB，50 张合计 25.71 MB），方便查看清晰的坐标与残格标注。整个 `结果一览/`（103 个文件，含 2 张对比图和索引 README）合计约 **70.8 MB（67.5 MiB）**。**原始全质量 30 局 GIF/PNG 全部原样保留在本地**
+各终评目录或 `outputs_archive/` 中，一个都不删（子文件夹里的 PNG 只是复制副本，源文件未动）。`sweep_nadir` 的 ep0–9 全质量原图 GIF 与 PNG 本地存放于
+`outputs_archive/sweep_nadir_gif_src/`。旧版 `outputs/结果一览/` 的 5 张历史对比图本地保留在 `outputs_archive/结果一览_旧版/`。
+
+**git 跟踪与归档铁律（2026-12-23 用户定）**：`outputs/`（其下所有训练/评估/基线/探针产物）和 `outputs_archive/`
+（所有归档）以及 `backup_before_*/` **全部写入 `.gitignore`、不参与 git 跟踪，归档绝不上传 git**；本地磁盘文件完整保留。
+根目录 `结果一览/` 是唯一保留版本管理的 GIF 展示区。
+
+5000s 判负口径：`time_s ≥ 5000`、超时、出界都记失败（`ok = success=='1' and time_s < 5000.0`）。
+`plot_5000s_rule.py` 先在 `outputs/` 找各代 `metrics.csv`，找不到再回退 `outputs_archive/`（如已归档的 r7）；
+两处都没有时打印 `skip` 并继续。超帽范围注释由当前输入数据计算；没有超帽点时会明确标注“本图无超帽用时”。
 **CPP 区域扫掠 ≡ 摇摆云台扫掠**（sweep_gimbal：区域对齐往返航线 + 云台摆动），
 `cpp_region_30区` 与 `sweep_gimbal_region_30区` 数值完全一致，图里只画一条。
 
@@ -110,24 +296,26 @@ python tools/plot_5000s_rule.py
 
 ```bash
 # 探针（30 局，10 进程并行，CPU）
-for ep in $(seq 0 29); do echo "outputs/r7ft5M_abc $ep"; done \
+for ep in $(seq 0 29); do echo "outputs_archive/r7ft5M_abc $ep"; done \
   | xargs -P 10 -n 2 python tools/decile_probe.py --tag r7ft
 
-# 汇总成表（可与 r7 的表逐段对比）
+# 汇总成表（可与已归档 r7 的表逐段对比；--metrics-csv 传本模型 r7ft5M 的 CSV）
 python tools/decile_table.py --probe-dir outputs/decile_probe/r7ft --tag r7ft \
-    --metrics-csv outputs/r7_终评30区/细档_argmax/metrics.csv \
+    --metrics-csv outputs/r7ft5M_终评30区/细档_argmax/metrics.csv \
     --out outputs/r7ft5M_终评30区/十分位耗时.csv \
-    --compare-csv outputs/r7_终评30区/十分位耗时.csv --compare-label r7
+    --compare-csv outputs_archive/r7_终评30区/十分位耗时.csv --compare-label r7
 ```
 
 探针 JSON 是中间产物（`outputs/decile_probe/`，已 gitignore）；交付物是 `十分位耗时.csv`
-（行 = 地图，列 = 0→10%、…、90→100% 各段耗时 + 合计）。
+（行 = 地图，列 = 0→10%、…、90→100% 各段耗时 + 合计）。第三列“累计足迹格次”是
+`geometry_cells` 行为统计，不是区域需求格数；跨模型同图一致性以 `region_hash` 为准。
+失败局未到达的十分位或缺失的对照行显示为“—”而不崩溃；主表平均只统计该段非空局，对照的“配对平均”和差值行按两侧都有该段数据的同一局求均值。
 
 ### 7. 脚本基线与贪心基线
 
 ```bash
 # 两条脚本基线随评估同场生成（sweep_nadir 固定俯视 / sweep_gimbal 摇摆云台）
-python evaluate.py --model outputs/r7_abc_30M/model_final.zip \
+python evaluate.py --model outputs_archive/r7_abc_30M/model_final.zip \
     --episodes 30 --seed 1000 --stage 4 --compare-baselines --no-plot \
     --out-dir outputs/<某个评估目录>
 
@@ -135,14 +323,15 @@ python evaluate.py --model outputs/r7_abc_30M/model_final.zip \
 python greedy_benchmark.py --stage 4 --seeds 11 12 --out-dir outputs/greedy_benchmark_stage4
 ```
 
-### 8. 训练曲线（plot_training.py）
+### 8. 训练曲线（plot_training.py）与逐次训练台账
+
+每次训练或微调完成后，按既定规则自动做三件事（无需用户提醒）：出全量 30 局评估 GIF/PNG（标题带 `飞行路径长度=`）、画学习参数曲线、更新逐次训练台账 **[doc/训练参数与结果记录.md](doc/训练参数与结果记录.md)**（记录训练参数、相对上次改动 diff、5000s 规则结果、曲线与 GIF 路径、复现命令与未达标项）。
 
 ```bash
-python plot_training.py outputs/r7_abc_30M_train.log --out-dir outputs/r7_abc_30M/plots
+.venv/bin/python plot_training.py outputs_archive/r7_abc_30M_train.log --out-dir outputs_archive/r7_abc_30M/plots
 ```
 
-从训练日志解析出 4 张图：成功率 vs 步数（标课程升阶段）、成功局均飞行时间、
-出界率/超时率、value_loss/approx_kl/clip_fraction/entropy。
+从训练日志按 SB3 `-----` 分隔块解析（修复了旧版按 `total_timesteps` 开新行导致的跨轮错位），出 **7 张 PNG**：成功率 vs 步数、成功局均飞行时间、出界率/超时率、value_loss/approx_kl/clip_fraction/entropy_loss、回合奖励/长度（`ep_rew_mean`/`ep_len_mean`）、航程与预算违约率（`path_length_km_mean`/`path_budget_rate`）、学习率与 `clip_range`。全量测试口径：`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 .venv/bin/python -m pytest -q tests test_env.py`（根目录 `test_env.py` 不在 `testpaths` 内，需显式带上）。
 
 ### 9. 地形预览（outputs/terrain_preview.png）
 
@@ -152,12 +341,13 @@ python plot_terrain.py --out outputs/terrain_preview.png
 
 ### 目录与保留约定
 
-- `outputs/` 只留**最新两次**训练目录（现为 `r7ft5M_abc`、`r7_abc_30M`）加终评与基线；
-  更早的一律移入 `outputs_archive/`（gitignored，不入库）。
+- `outputs/` 只留**最新两次**训练目录（当前为 `r9_budget_ft5M`、`r9_kappa_ft5M`）加对比基线、各代终评与结果图；
+  更早的非基线训练目录、smoke 目录与旧训练日志一律移入 `outputs_archive/`（gitignored，不入库；`r7_abc_30M`、`r7ft5M_abc` 及其训练日志已归档）。当前冠军模型 `r8b_real_endgame_30M` 作为本轮微调起点与对比基线保留在 `outputs/`。
 - 基线目录（`cpp_region_30区`、`sweep_*_region_30区`、`greedy_benchmark*`）**永久保留**在 `outputs/`。
 - 模型权重（`model_final.zip`）、`ckpt/`、训练日志（`outputs/*.log`）不入 git；
   终评的 CSV/PNG 入库，GIF 只保留最新 R7 的（其余 `*.gif` gitignore，磁盘仍在）。
-- 中间产物（`traj_*.jsonl`、`outputs/decile_probe/`）一律 gitignore，可由上述命令复现。
+- 中间产物（`traj_*.jsonl`、`outputs/decile_probe/`、`outputs/origin_probe*/`、
+  `outputs/residual_probe_*/`）一律 gitignore，可由上述命令复现。
 
 ## 安装
 

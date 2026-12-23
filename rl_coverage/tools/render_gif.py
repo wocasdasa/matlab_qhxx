@@ -4,11 +4,11 @@
 用法:
     python tools/render_gif.py <model_dir> <out.gif> <ep> [sampling|argmax]
 
-- <model_dir> 内含 model_final.zip 与 config.json（如 outputs/r7_abc_30M）。
+- <model_dir> 内含 model_final.zip 与 config.json（如 outputs_archive/r7_abc_30M）。
 - 协议与 evaluate.py 一致：stage=4，reset_seed = 1000 + ep，默认 argmax。
-- 批量渲染示例（10 回合并行 10 进程，CPU 即可）:
+- 批量渲染示例（10 回合并行 10 进程，CPU 即可；重渲归档目录请换输出路径避免覆盖）:
     for ep in $(seq 0 9); do
-      echo "outputs/r7_abc_30M outputs/r7_终评30区/细档_argmax/ep${ep}_rl.gif $ep argmax"
+      echo "outputs_archive/r7_abc_30M /tmp/r7_gif/rl_ep${ep}.gif $ep argmax"
     done | xargs -P 10 -n 4 python tools/render_gif.py
 """
 import json

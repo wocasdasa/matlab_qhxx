@@ -2,12 +2,14 @@
 """30 区域终评对比图（5000s 判负规则：用时 ≥5000s 一律判负），静态 PNG，中文标注。
 
 用法:
-    python tools/plot_5000s_rule.py
+    python tools/plot_5000s_rule.py                 # 渲染全部存在的模型到根目录 结果一览/
+    python tools/plot_5000s_rule.py --only r9       # 只渲染标签含指定关键词的运行
 
-读各方法的 30 区 metrics.csv（episode,time_s,success,...），
-为每个 RL 模型生成一张"三方对比"图到 outputs/结果一览/。
+读各方法的 30 区 metrics.csv（episode,time_s,success,...；优先 outputs/，已归档则回退 outputs_archive/），
+生成三方对比图到项目根目录 结果一览/（不在 outputs/ 内，轻量保留版本管理）。
 判负口径见 README「结果复现指南」：所有方法同一把尺。
 """
+import argparse
 import csv
 import sys
 from pathlib import Path
@@ -30,18 +32,21 @@ CAP_S = 7000.0  # 显示帽线；超过的画在帽线处（判负区内）
 BAND_TOP = 7600.0
 
 OUT = ROOT / "outputs"
-ARCH = ROOT / "outputs_archive"  # r6/r6ft 终评已按保留策略归档，基线永留 outputs/
+ARCH = ROOT / "outputs_archive"  # 已归档终评目录（本地保留、不上传 git）
+SHOWCASE = ROOT / "结果一览"  # 轻量展示区（项目根目录，参与版本管理）
 CPP_CSV = OUT / "cpp_region_30区/metrics.csv"
 NADIR_CSV = OUT / "sweep_nadir_region_30区/metrics.csv"
+# (标签, 相对 outputs/ 的 metrics.csv 路径, 结果一览内文件名)
 RUNS = [
-    ("RL r6 (20M)", ARCH / "r6_终评30区/细档_argmax/metrics.csv",
-     OUT / "结果一览/r6_5000s规则_三方对比.png"),
-    ("RL r6 微调 (25M)", ARCH / "r6ft5M_终评30区/细档_argmax/metrics.csv",
-     OUT / "结果一览/r6ft_5000s规则_三方对比.png"),
-    ("RL r7 (30M)", OUT / "r7_终评30区/细档_argmax/metrics.csv",
-     OUT / "结果一览/r7_5000s规则_三方对比.png"),
-    ("RL r7 微调 (5M)", OUT / "r7ft5M_终评30区/细档_argmax/metrics.csv",
-     OUT / "结果一览/r7ft_5000s规则_三方对比.png"),
+    ("RL r6 (20M)", "r6_终评30区/细档_argmax/metrics.csv", "r6_5000s规则_三方对比.png"),
+    ("RL r6 微调 (25M)", "r6ft5M_终评30区/细档_argmax/metrics.csv", "r6ft_5000s规则_三方对比.png"),
+    ("RL r7 (30M)", "r7_终评30区/细档_argmax/metrics.csv", "r7_5000s规则_三方对比.png"),
+    ("RL r7 微调 (5M)", "r7ft5M_终评30区/细档_argmax/metrics.csv", "r7ft_5000s规则_三方对比.png"),
+    ("RL r8-B 真实残局 (30M)", "r8b_终评30区/metrics.csv", "r8b_5000s规则_三方对比.png"),
+    ("RL r9_budget 短路径预算 (5M)", "r9_budget_ft5M_终评30区/metrics.csv",
+     "r9budget_5000s规则_三方对比.png"),
+    ("RL r9_kappa 高κ对照 (5M)", "r9_kappa_ft5M_终评30区/metrics.csv",
+     "r9kappa_5000s规则_三方对比.png"),
 ]
 INK = "#191919"
 INK2 = "#666666"
@@ -49,6 +54,14 @@ GRID = "#e7e7e7"
 BASE = "#c2c2c2"
 CRIT = "#dc3c3d"
 C_CPP, C_RL, C_NADIR = "#257de0", "#f47230", "#00b894"
+
+
+def resolve_metrics(rel_csv: str) -> Path:
+    """优先取 outputs/ 当前终评；已按保留策略归档的取 outputs_archive/ 同名目录。"""
+    cur = OUT / rel_csv
+    if cur.is_file():
+        return cur
+    return ARCH / rel_csv
 
 
 def load(path):
@@ -62,6 +75,18 @@ def load(path):
         status = "ok" if (ok and t < RULE_S) else ("slow" if ok else "timeout")
         out[ep] = (t, status)
     return out
+
+
+def cap_annotation(data: dict[str, dict[int, tuple[float, str]]]) -> str:
+    over_cap = sorted(
+        t for episode_data in data.values() for t, _ in episode_data.values() if t >= CAP_S
+    )
+    if not over_cap:
+        return "本图无超帽用时；7k 为显示帽线"
+    return (
+        f"超帽用时 ({over_cap[0] / 1000:.1f}k–{over_cap[-1] / 1000:.1f}ks) "
+        "画在 7k 帽线处"
+    )
 
 
 def render(rl_label, rl_csv, out_png):
@@ -122,7 +147,7 @@ def render(rl_label, rl_csv, out_png):
     ax.set_axisbelow(True)
     ax.set_ylabel("飞行时间 (s)", color=INK2, fontsize=10)
     ax.text(len(eps_sorted) - 1, CAP_S + 260,
-            "超帽用时 (6.6k-27.7ks) 画在 7k 帽线处", color=INK2, fontsize=8, ha="right")
+            cap_annotation(data), color=INK2, fontsize=8, ha="right")
 
     from matplotlib.lines import Line2D
     outcome_handles = [
@@ -188,5 +213,20 @@ def render(rl_label, rl_csv, out_png):
            for n, c, m in zip(names, counts, means)})
 
 
-for rl_label, rl_csv, out_png in RUNS:
-    render(rl_label, rl_csv, out_png)
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(description="生成 5000s 判负规则三方对比图到根目录 结果一览/")
+    ap.add_argument("--only", nargs="*", default=None,
+                    help="只渲染标签包含任一关键词的运行（默认渲染全部）")
+    args = ap.parse_args(argv)
+    for rl_label, rel_csv, out_name in RUNS:
+        if args.only and not any(k in rl_label for k in args.only):
+            continue
+        rl_csv = resolve_metrics(rel_csv)
+        if not rl_csv.is_file():
+            print(f"skip {rl_label}: missing {rl_csv}", file=sys.stderr)
+            continue
+        render(rl_label, rl_csv, SHOWCASE / out_name)
+
+
+if __name__ == "__main__":
+    main()

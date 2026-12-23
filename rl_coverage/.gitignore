@@ -8,43 +8,17 @@ __pycache__/
 ckpt/
 model_final.zip
 
-# 冒烟 / 基准 / 备份 / 修复前隔离存档（不进正式结果）
-outputs/smoke_archive/
-outputs/smoke_*/
-outputs/benchmarks/
-outputs/r1_archive_prefix_*/
-backup_before_*/
-outputs/r1_compare/pre_curriculum_fix_checkpoints/
+# outputs/ 下所有训练/评估/基线/探针产物一律不入库（本地磁盘保留，不上传云端）
+outputs/
 
-# GSD 实验前的旧产物
-outputs/legacy_before_gsd/
-
-# 地形窗口缓存（由 data/ 下的 DEM 重新生成）
-outputs/.terrain_cache/
-
-# 历史轮次归档（outputs 只留当前版本）
+# 所有归档目录一律不上传 git（本地保留）
 outputs_archive/
 
-# 训练运行目录（模型权重/检查点/优化器状态,本地保留不入库）
-outputs/r4_粗档_dem_新奖励_20M/
-outputs/r4_细档5x15_dem_新奖励_20M/
-outputs/r5_bc/
-outputs/r5_demos/
-outputs/r5_fine_bc50M/
-outputs/r6_fine_minimal_20M/
-outputs/greedy_benchmark_h1h2fix/
-outputs/smoke_archive/
-outputs/*.log
+# 本地修改前备份目录（不上传 git）
+backup_before_*/
 
-# 逐局轨迹调试日志（量大,可从评估复现）
+# 逐局轨迹调试日志（量大，可从评估复现；即使生成在仓库任意位置也不入库）
 traj_*.jsonl
-# 十分位探针中间产物（tools/decile_probe.py 生成,decile_table.py 汇总后即为交付表）
-outputs/decile_probe/
-outputs/r7_abc_30M/
-outputs/r7ft5M_abc/
-# 仓库瘦身:图片产物不入 git(磁盘保留)
-outputs/r7ft5M_终评30区/**/*.gif
-outputs/sweep_nadir_region_30区/*.gif
-outputs/sweep_gimbal_region_30区/*.gif
-outputs/sweep_gimbal_region_30区/*.png
-outputs/greedy_benchmark_h1h2fix/**/*.gif
+
+# 说明：轻量精选展示区「结果一览/」位于本子项目根目录（rl_coverage/结果一览/），
+# 不在 outputs/ 内，正常保留版本管理；全量 30 局 GIF/权重/CSV 均留在本地 outputs/ 或 outputs_archive/。

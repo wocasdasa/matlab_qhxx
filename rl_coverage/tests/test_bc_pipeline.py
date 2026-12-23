@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from pathlib import Path
 
 import numpy as np
@@ -16,14 +17,23 @@ import pytest
 from coverage_rl import CoverageEnv, EnvConfig
 
 
-CONFIG_PATH = "outputs/r4_细档5x15_dem_新奖励_20M/config.json"
+def _config_path(tmp_path: Path) -> Path:
+    """自包含复现原 r4 环境关键字段，不依赖已归档的私人训练产物。"""
+    path = tmp_path / "env_config.json"
+    if not path.exists():
+        cfg = EnvConfig(
+            gimbal_grid="fine", fine_pitch_step_deg=5.0, fine_yaw_step_deg=15.0,
+            obs_feedback=True, enforce_settle=True,
+        )
+        path.write_text(json.dumps(asdict(cfg)), encoding="utf-8")
+    return path
 
 
 def _collect_tiny(tmp_path: Path, train: int = 2, val: int = 1, stage: int = 0):
     import collect_demos
 
     collect_demos.main([
-        "--config", CONFIG_PATH,
+        "--config", str(_config_path(tmp_path)),
         "--stages", str(stage),
         "--train-per-stage", str(train),
         "--val-per-stage", str(val),
@@ -77,7 +87,7 @@ def test_bc_pretrain_smoke(tmp_path) -> None:
     from sb3_contrib import MaskablePPO
 
     cfg = EnvConfig.from_saved_config(
-        json.loads(Path(CONFIG_PATH).read_text(encoding="utf-8"))
+        json.loads(_config_path(tmp_path).read_text(encoding="utf-8"))
     )
     env = CoverageEnv(cfg, stage=0, seed=0)
     obs, _ = env.reset(seed=0)
@@ -127,7 +137,7 @@ def test_train_bc_init_copies_bc_weights(tmp_path) -> None:
     bc_path = str(bc_dir / "bc_model.zip")
 
     cfg = EnvConfig.from_saved_config(
-        json.loads(Path(CONFIG_PATH).read_text(encoding="utf-8"))
+        json.loads(_config_path(tmp_path).read_text(encoding="utf-8"))
     )
     env = CoverageEnv(cfg, stage=0, seed=0)
     env.reset(seed=0)

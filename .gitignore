@@ -1,7 +1,44 @@
+# ============================================================
+# 仓库根目录 .gitignore（统一集中声明所有忽略规则，本地保留、不上传 git）
+# 与 rl_coverage/.gitignore 内容保持一致，双份兼容不冲突
+# ============================================================
+
+# 本地工具/会话配置目录
 .claude/
 .superpowers/
 
-# DEM 地形数据（体积大不入库，本地保留）
+# Python 运行与测试缓存
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+
+# DEM 地形数据（体积大不入库，本地保留，缺失时由数据包重新放置）
 /data/
-# DEM 原始 tif 体积大（51MB），不入库；本地保留，缺失时由数据包重新放置
 data/chengduDEM/*.tif
+data/chengduDEM/*.tfw
+data/chengduDEM/*.kml
+data/chengduDEM/*.tdb
+
+# ---- 训练/评估/归档产物（全部本地保留、不上传云端） ----
+# rl_coverage 下所有训练/评估/基线/探针输出（metrics、GIF、PNG、checkpoint 等）
+rl_coverage/outputs/
+
+# 所有归档目录（用户明确要求：“归档的不要上传git”）
+rl_coverage/outputs_archive/
+
+# 本地修改前备份目录
+rl_coverage/backup_before_*/
+
+# 训练检查点与最终权重（体积大，可由代码+seed 复现）
+ckpt/
+model_final.zip
+
+# 逐局轨迹调试日志（量大，可从评估复现）
+traj_*.jsonl
+
+# 说明：轻量精选展示目录「rl_coverage/结果一览/」不在忽略范围内，
+# 按用户要求保留版本管理并上传云端（按方法分子文件夹放轻量 GIF + 对应原图 PNG + README）。

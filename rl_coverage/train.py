@@ -86,6 +86,9 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
                    help="r7-A：全局图加残格可见化通道，标量追加最近 K 个残格代表（观测维度相应增加）")
     p.add_argument("--residual-reps", type=int, default=8,
                    help="r7-A：标量里最近残格代表个数 K（间隔≥3格的抽样代表，非连通簇；默认 8）")
+    p.add_argument("--obs-cluster", action="store_true",
+                   help="簇感知残格观测：配合 --obs-residual，把 3K 散点代表换成最近 K 个 8-连通残簇代表"
+                        "（质心机体坐标 + log1p簇大小）；obs_dim 不变，建议仅从头训练使用")
     p.add_argument("--endgame-alpha", type=float, default=0.0,
                    help="r7-B：凹势函数系数 α（默认 0=线性旧行为；建议 0.3~0.5）")
     p.add_argument("--endgame-reset-prob", type=float, default=0.0,
@@ -126,6 +129,7 @@ def build_env_config(args: argparse.Namespace) -> EnvConfig:
     cfg.obs_feedback = bool(args.obs_feedback)
     cfg.obs_residual = bool(args.obs_residual)
     cfg.residual_reps = int(args.residual_reps)
+    cfg.obs_cluster = bool(args.obs_cluster)
     cfg.endgame_potential_alpha = float(args.endgame_alpha)
     cfg.endgame_reset_prob = float(args.endgame_reset_prob)
     cfg.endgame_snapshot_dir = (
@@ -332,7 +336,7 @@ def main() -> None:
         f"w_cov={cfg.w_cov} w_time={cfg.w_time}/T_ref bonus={cfg.bonus_success}"
         f"(含完成奖 {cfg.bonus_completion}) "
         f"oob={cfg.penalty_oob} settle={cfg.enforce_settle} "
-        f"obs_fb={cfg.obs_feedback} obs_res={cfg.obs_residual}(K={cfg.residual_reps}) "
+        f"obs_fb={cfg.obs_feedback} obs_res={cfg.obs_residual}(K={cfg.residual_reps},cl={cfg.obs_cluster}) "
         f"endgame_alpha={cfg.endgame_potential_alpha} "
         f"endgame_reset_prob={cfg.endgame_reset_prob} "
         f"endgame_snapshots={cfg.endgame_snapshot_dir!r} "

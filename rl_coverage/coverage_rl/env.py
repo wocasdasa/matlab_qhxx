@@ -166,6 +166,9 @@ class EnvConfig:
     residual_reps: int = 8           # 标量给出的最近残格代表个数 K（每个 3 维：前向、侧向、邻域残格数）
     residual_range_m: float = 1500.0  # 残格相对坐标归一尺度(米):stage4 残格实测 max≈1388m,500m 会让远端口袋全饱和
     residual_norm_cells: float = 4.0  # 全局残格通道的饱和上限：块内未覆盖格数 / 该值，裁剪到 [0,1]
+    # ---- 簇感知残格观测（默认关；须与 obs_residual 同开，占用同样 3K 标量槽位，obs_dim 不变） ----
+    obs_cluster: bool = False          # True: 3K 标量改为最近 K 个 8-连通残簇代表（质心机体坐标 + log1p 簇大小）
+    cluster_size_cap: float = 200.0    # 簇格数对数归一尺度：log1p(size)/log1p(cap)，裁剪到 [0,1]（>=1 的有限数）
     # ---- r7 收官增强 B：凹势函数（默认 0=线性，旧行为） ----
     # Φ(ρ) = ρ + α·(1 − √(1−ρ)) − κt/T_max：dΦ/dρ = 1 + α/(2√(1−ρ))，99% 时 1+5α、99.9% 时 1+15.8α
     endgame_potential_alpha: float = 0.0
@@ -311,6 +314,10 @@ class CoverageEnv(gym.Env):
             raise ValueError("obs_residual 需要 residual_reps>=1 且 residual_range_m>0")
         if c.obs_residual and c.residual_norm_cells <= 0.0:
             raise ValueError("obs_residual 需要 residual_norm_cells>0(否则通道静默退化为二值)")
+        if c.obs_cluster and not c.obs_residual:
+            raise ValueError("obs_cluster 需要同时开启 obs_residual(簇代表复用残格 3K 标量槽位)")
+        if c.obs_cluster and (not math.isfinite(c.cluster_size_cap) or c.cluster_size_cap < 1.0):
+            raise ValueError("cluster_size_cap 必须是 >=1 的有限数(log1p 归一尺度)")
         if c.endgame_potential_alpha < 0.0:
             raise ValueError("endgame_potential_alpha 不能为负")
         if not (0.0 <= c.endgame_reset_prob <= 1.0):
@@ -1123,18 +1130,90 @@ class CoverageEnv(gym.Env):
             g[2, :unc.shape[0], :unc.shape[1]] = unc
         return g
 
+    def _cluster_neighbor_table(self, nx: int, ny: int) -> List[Tuple[int, ...]]:
+        """预生成展平索引 i = ix*ny + iy 的 8 邻接表（不带环绕），按 (nx, ny) 缓存纯几何表。
+
+        只做静态网格几何缓存，不读取也不写入任何回合状态，因此 save_state/load_state 与探针无需改动。
+        """
+        cache = getattr(self, "_cluster_nbr_cache", None)
+        if cache is None:
+            cache = self._cluster_nbr_cache = {}
+        key = (nx, ny)
+        if key not in cache:
+            offsets = [
+                (dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1) if not (dx == 0 and dy == 0)
+            ]
+            table: List[Tuple[int, ...]] = []
+            for idx in range(nx * ny):
+                ix, iy = divmod(idx, ny)
+                table.append(tuple(
+                    (ix + dx) * ny + (iy + dy)
+                    for dx, dy in offsets
+                    if 0 <= ix + dx < nx and 0 <= iy + dy < ny
+                ))
+            cache[key] = table
+        return cache[key]
+
+    def _residual_cluster_features(self, rem: np.ndarray) -> List[float]:
+        """簇感知 3K 标量：最近 K 个 8-连通残簇的 (质心前向, 质心侧向, log1p簇大小归一)。
+
+        纯标准库 bytearray 原位标记 BFS（无需 scipy），单趟 O(残格数)；排序键为
+        (质心距离平方, 质心世界 x, 质心世界 y)，与 BFS 种子顺序无关、完全确定。不足 K 补零。
+        """
+        K = int(self.cfg.residual_reps)
+        out = [0.0] * (3 * K)
+        nx, ny = rem.shape
+        flat = rem.ravel()
+        rem_ba = bytearray(flat.astype(np.uint8).tobytes())
+        nbrs = self._cluster_neighbor_table(nx, ny)
+        d = float(self.d)
+        pos_x, pos_y = float(self.pos[0]), float(self.pos[1])
+        found: List[Tuple[float, float, float, float, float, int]] = []
+        for seed in np.flatnonzero(flat).tolist():
+            if not rem_ba[seed]:
+                continue
+            rem_ba[seed] = 0
+            stack = [seed]
+            sx = sy = cnt = 0
+            while stack:
+                i = stack.pop()
+                q, r = divmod(i, ny)
+                sx += q
+                sy += r
+                cnt += 1
+                for nb in nbrs[i]:
+                    if rem_ba[nb]:
+                        rem_ba[nb] = 0
+                        stack.append(nb)
+            cx = (sx / cnt + 0.5) * d
+            cy = (sy / cnt + 0.5) * d
+            px, py = cx - pos_x, cy - pos_y
+            found.append((px * px + py * py, cx, cy, px, py, cnt))
+        found.sort(key=lambda t: (t[0], t[1], t[2]))
+        rng_m = float(self.cfg.residual_range_m)
+        denom = math.log1p(max(float(self.cfg.cluster_size_cap), 1.0))
+        ch, sh = math.cos(self.heading), math.sin(self.heading)
+        for j, (_d2, _cx, _cy, px, py, size) in enumerate(found[:K]):
+            out[3 * j] = float(np.clip((px * ch + py * sh) / rng_m, -1.0, 1.0))
+            out[3 * j + 1] = float(np.clip((-px * sh + py * ch) / rng_m, -1.0, 1.0))
+            out[3 * j + 2] = float(np.clip(math.log1p(size) / denom, 0.0, 1.0))
+        return out
+
     def _residual_features(self) -> List[float]:
         """r7-A：最近 K 个残格代表的机体坐标 + 邻域残格数（长度 3K）。
 
         残格 = required 且 covered==0；代表按距离由近到远选，彼此间隔 ≥ 3 格（90 m），
         邻域残格数 = 代表周围 3 格内的残格个数（近似簇大小），归一 /16。
         前向/侧向坐标除以 residual_range_m（默认 1500 m，覆盖 stage4 实测最大残格距离）并裁剪到 [−1,1]；无残格时全零。
+        obs_cluster=True 时改为最近 K 个 8-连通残簇代表（质心机体坐标 + log1p 簇大小），obs_dim 不变。
         """
         K = int(self.cfg.residual_reps)
         out = [0.0] * (3 * K)
         rem = self.required & (self.covered == 0)
         if not rem.any():
             return out
+        if self.cfg.obs_cluster:
+            return self._residual_cluster_features(rem)
         ix, iy = np.nonzero(rem)
         gx = (ix + 0.5) * self.d - self.pos[0]
         gy = (iy + 0.5) * self.d - self.pos[1]
